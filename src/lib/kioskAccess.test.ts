@@ -1,7 +1,6 @@
 import { SignJWT } from 'jose';
 import { describe, expect, it, vi } from 'vitest';
 import {
-    KIOSK_ACCESS_MAX_AGE_SEC,
     createKioskAccessCookieValue,
     isValidKioskAccessCookie,
     timingSafeEqualString,
@@ -34,10 +33,10 @@ describe('isValidKioskAccessCookie', () => {
 
     it('rejects the cookie once the 8h window has passed', async () => {
         const value = await createKioskAccessCookieValue(TOKEN, NOW);
-        const justBefore = new Date(NOW.getTime() + (KIOSK_ACCESS_MAX_AGE_SEC - 1) * 1000);
-        const after = new Date(NOW.getTime() + (KIOSK_ACCESS_MAX_AGE_SEC + 1) * 1000);
+        const justBefore = new Date(NOW.getTime() + (8 * 3600 - 1) * 1000);
+        const atExpiry = new Date(NOW.getTime() + 8 * 3600 * 1000);
         expect(await isValidKioskAccessCookie(value, TOKEN, justBefore)).toBe(true);
-        expect(await isValidKioskAccessCookie(value, TOKEN, after)).toBe(false);
+        expect(await isValidKioskAccessCookie(value, TOKEN, atExpiry)).toBe(false);
     });
 
     it('rejects a tampered signature', async () => {
