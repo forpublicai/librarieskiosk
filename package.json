@@ -19,7 +19,8 @@
     "smoke-test": "npx tsx scripts/smoke-test.ts",
     "probe:nanogpt": "npx tsx scripts/nanogpt-probe.ts",
     "verify:credits": "node --require ./scripts/_preload.cjs --import tsx scripts/verify-credit-holds.ts",
-    "verify:cron-sweep": "node --require ./scripts/_preload.cjs --import tsx scripts/verify-sweep-cron.ts"
+    "verify:cron-sweep": "node --require ./scripts/_preload.cjs --import tsx scripts/verify-sweep-cron.ts",
+    "test:e2e": "bash e2e/run.sh"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
@@ -40,6 +41,7 @@
     "sharp": "^0.34.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
