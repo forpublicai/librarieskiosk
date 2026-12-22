@@ -35,7 +35,7 @@ export default function SignupPage() {
     const [securityAnswer, setSecurityAnswer] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
-    const { user, login } = useAuth();
+    const { user, acceptSession } = useAuth();
     const router = useRouter();
 
     useEffect(() => {
@@ -89,8 +89,8 @@ export default function SignupPage() {
                 throw new Error(data.error || 'Sign up failed');
             }
 
-            await login(username.trim().toLowerCase(), password);
-            router.push('/dashboard');
+            // Signup already reserved the patron's session. A second login can exceed the library limit.
+            acceptSession(data);
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Sign up failed');
         } finally {

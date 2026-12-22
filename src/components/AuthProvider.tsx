@@ -18,6 +18,7 @@ interface User {
 interface AuthContextType {
     user: User | null;
     token: string | null;
+    acceptSession: (session: { token: string; user: User }) => void;
     login: (username: string, password: string) => Promise<void>;
     loginAsGuest: () => Promise<void>;
     logout: () => Promise<void>;
@@ -164,6 +165,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
+    const acceptSession: AuthContextType['acceptSession'] = (session) => {
+        setToken(session.token);
+        setUser(session.user);
+        localStorage.setItem('kiosk_token', session.token);
+    };
+
     const login = async (username: string, password: string) => {
         const res = await fetch('/api/auth/login', {
             method: 'POST',
@@ -176,10 +183,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             throw new Error(data.error || 'Login failed');
         }
 
-        const data = await res.json();
-        setToken(data.token);
-        setUser(data.user);
-        localStorage.setItem('kiosk_token', data.token);
+        acceptSession(await res.json());
     };
 
     const refreshUser = async () => {
@@ -198,14 +202,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             throw new Error(data.error || 'Guest login failed');
         }
 
-        const data = await res.json();
-        setToken(data.token);
-        setUser(data.user);
-        localStorage.setItem('kiosk_token', data.token);
+        acceptSession(await res.json());
     };
 
     return (
-        <AuthContext.Provider value={{ user, token, login, loginAsGuest, logout, refreshUser, isLoading }}>
+        <AuthContext.Provider value={{ user, token, acceptSession, login, loginAsGuest, logout, refreshUser, isLoading }}>
             {children}
         </AuthContext.Provider>
     );
