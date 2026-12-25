@@ -17,28 +17,49 @@ jobs:
     name: Lint, test, build
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      NEXT_TELEMETRY_DISABLED: 1
-      # Placeholder values so the build can run. No real database or secret is used.
-      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
-      JWT_SECRET: ci-build-only-not-a-real-secret
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check head and identify documentation-only changes
+        id: scope
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          if git diff --quiet --no-renames "$BASE_SHA...$HEAD_SHA" -- . \
+            ':(exclude)README.md' ':(exclude)AGENTS.md' ':(exclude)LEARNINGS.md' \
+            ':(exclude)LICENSE.md' ':(exclude)ai/ARCHITECTURE.md' ':(exclude)ai/DESIGN.md' \
+            ':(exclude)ai/PLAN.md' ':(exclude,glob)ai/PLAN_M*.md' \
+            ':(exclude)ai/to-do.md' ':(exclude)ai/m2_review.md' \
+            ':(exclude,glob)design-system/**/README.md'
+          then
+            echo 'Skipping proof for documentation only' >> "$GITHUB_STEP_SUMMARY"
+            echo 'docs=true' >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            [ "$rc" = 1 ] || exit "$rc"
+          fi
 
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.docs != 'true'
         with:
           node-version: 22
           cache: npm
 
-      - name: Install
-        run: npm ci
+      - name: Install PostgreSQL tools and Chromium system dependencies
+        if: steps.scope.outputs.docs != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          pg_config --bindir >> "$GITHUB_PATH"
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
+          npx --yes "playwright@$version" install-deps chromium
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
+      - name: Prove the kiosk
+        if: steps.scope.outputs.docs != 'true'
+        run: ./prove

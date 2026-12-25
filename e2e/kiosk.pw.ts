@@ -55,8 +55,13 @@ async function guest(page: Page) {
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
     for (const path of ['/', '/?access=wrong', '/chat']) {
         if (path === '/chat') await context.addCookies([{ url: baseURL!, name: 'kiosk_access', value: 'true' }]);
-        expected.add('403 ' + path.split('?')[0]);
-        expect((await page.goto(path))?.status()).toBe(403);
+        const refusal = '403 ' + path.split('?')[0];
+        expected.add(refusal);
+        const status = (await page.goto(path))?.status();
+        // Report a wrong status once, without a second failure in fixture teardown.
+        if (status !== 403) expected.delete(refusal);
+        const claim = path === '/chat' ? `forged kiosk cookie on /chat returned HTTP ${status}` : undefined;
+        expect(status, claim).toBe(403);
         await expect(page.locator('h1')).toHaveText('Access Restricted');
     }
     const redirect = page.waitForResponse(response => response.url().includes('?access=' + access));

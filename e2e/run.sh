@@ -5,9 +5,9 @@ set -euo pipefail
 work=$(mktemp -d)
 cleanup() {
     if [[ -f "$work/db/postmaster.pid" ]]; then
-        pg_ctl -D "$work/db" -m fast -w stop
+        pg_ctl -D "$work/db" -m fast -w stop || exit 2
     fi
-    rm -rf "$work"
+    rm -rf "$work" || exit 2
 }
 trap cleanup EXIT
 port() {
@@ -23,6 +23,7 @@ export ADMIN_PASSWORD=test-admin PATRON_PASSWORD=test-patron USE_R2_PERSISTENCE=
 export NANOGPT_API_KEY=local-test NANOGPT_API_KEY_POTTSBORO_TX=local-branch NEXT_TELEMETRY_DISABLED=1
 export PORT=$(port)
 npm run db:deploy
-npm run db:seed
+# The seed command prints test credentials on stdout.
+npm run db:seed >/dev/null
 npm run build
 npx playwright test "$@"
