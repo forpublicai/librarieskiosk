@@ -55,8 +55,13 @@ async function guest(page: Page) {
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
     for (const path of ['/', '/?access=wrong', '/chat']) {
         if (path === '/chat') await context.addCookies([{ url: baseURL!, name: 'kiosk_access', value: 'true' }]);
-        expected.add('403 ' + path.split('?')[0]);
-        expect((await page.goto(path))?.status()).toBe(403);
+        const refusal = '403 ' + path.split('?')[0];
+        expected.add(refusal);
+        const status = (await page.goto(path))?.status();
+        // Report a wrong status once, without a second failure in fixture teardown.
+        if (status !== 403) expected.delete(refusal);
+        const claim = path === '/chat' ? `forged kiosk cookie on /chat returned HTTP ${status}` : undefined;
+        expect(status, claim).toBe(403);
         await expect(page.locator('h1')).toHaveText('Access Restricted');
     }
     const redirect = page.waitForResponse(response => response.url().includes('?access=' + access));
@@ -118,7 +123,11 @@ test('change library capacity, register and reset password', async ({ page }) =>
     await visit(page, '/admin/superadmin', 'All libraries');
     const capacity = page.getByLabel('Kiosks at once for Public AI');
     await capacity.fill('2');
+    // The button changes to "Saving…" before the new capacity is committed.
+    const saved = page.waitForResponse(response =>
+        response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/admin/superadmin/overview');
     await button(page, 'Save').click();
+    expect((await saved).status()).toBe(200);
     await expect(button(page, 'Save')).toHaveCount(0);
     await page.reload();
     await expect(capacity).toHaveValue('2');

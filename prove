@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build and plant the fault only in a disposable snapshot of the named commit.
+SECONDS=0
+sha=unknown
+work=
+code=2
+stage=setup
+finish() {
+    if [[ -n $work ]] && ! rm -rf "$work"; then
+        code=2
+        stage=cleanup
+    fi
+    case $code in
+        1) echo "FAIL $stage" ;;
+        2) echo "NOT PROVED: $stage" ;;
+    esac
+    echo "TOTAL ${SECONDS}s at $sha: $stage, exit $code | Stand-ins: local NanoGPT stub | Not walked: live NanoGPT, R2, kiosk hardware"
+    exit "$code"
+}
+trap finish EXIT
+trap 'stage=interrupted; code=2; exit 2' HUP INT TERM
+
+cd "$(dirname "$0")"
+sha=$(git rev-parse --verify HEAD)
+git diff --quiet "$sha" -- || { echo 'Commit your changes before running ./prove'; exit 2; }
+for tool in node npm initdb pg_ctl; do
+    command -v "$tool" >/dev/null || { echo "Missing prerequisite: $tool"; exit 2; }
+done
+work=$(mktemp -d /tmp/kiosk-prove.XXXXXX)
+git archive "$sha" | tar -x -C "$work"
+cd "$work"
+
+# Do not pass local database settings, provider credentials or test filters through.
+clean() {
+    env -i PATH="$PATH" HOME="$HOME" CI=true NEXT_TELEMETRY_DISABLED=1 "$@"
+}
+stage='install dependencies and Chromium'
+clean npm ci --no-audit --no-fund --prefer-offline
+clean node_modules/.bin/playwright install --only-shell chromium
+clean node -e 'require("playwright").chromium.launch().then(browser => browser.close())'
+
+stage=lint
+clean npm run lint || { code=1; exit 1; }
+echo "PASS lint"
+stage='unit tests'
+clean npm test || { code=1; exit 1; }
+echo "PASS unit tests"
+
+walk() {
+    local report="$PWD/$1.json" result=0
+    shift
+    clean PLAYWRIGHT_JSON_OUTPUT_FILE="$report" bash e2e/run.sh --reporter=json --forbid-only --retries=0 "$@" || result=$?
+    # A failed build, server startup or missing report cannot prove an assertion.
+    [[ -s $report && $result -le 1 ]] || exit 2
+    clean node e2e/check-proof.mjs "$report" "$result" || { code=$?; exit "$code"; }
+}
+stage='Chromium suite'
+walk suite
+
+stage='planted gate fault'
+echo 'Rebuilding with a planted fault. Only the forged-cookie assertion should fail.'
+gate=src/middleware.ts
+sed 's/if (await isValidKioskAccessCookie(cookie?\.value, token))/if (cookie?.value)/' "$gate" > "$gate.tmp"
+if cmp -s "$gate" "$gate.tmp"; then
+    echo 'Could not plant the gate fault'
+    exit 2
+fi
+mv "$gate.tmp" "$gate"
+walk planted --grep 'gate rejects'
+stage='12 Chromium tests passed, planted fault caught'
+code=0
