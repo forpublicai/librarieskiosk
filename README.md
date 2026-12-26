@@ -10,7 +10,7 @@ From a clean checkout, run `./prove` as a non-root user with Bash, Node.js
 22.13+, npm and PostgreSQL server tools (`initdb` and `pg_ctl`) on PATH.
 Linux hosts also need the Playwright system dependencies for Chromium.
 The command installs locked dependencies and the Chromium headless shell,
-runs lint and unit tests, then runs all 12 browser tests on a production build.
+runs lint and unit tests, then runs all 23 browser tests on a production build.
 
 The proof uses a temporary copy of Git HEAD and fresh PostgreSQL clusters.
 It rebuilds with a deliberate gate fault in that copy and requires the

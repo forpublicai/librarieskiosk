@@ -69,5 +69,5 @@ if cmp -s "$gate" "$gate.tmp"; then
 fi
 mv "$gate.tmp" "$gate"
 walk planted --grep 'gate rejects'
-stage='12 Chromium tests passed, planted fault caught'
+stage='23 Chromium tests passed, planted fault caught'
 code=0

@@ -754,6 +754,65 @@ a.lk-btn--danger { color: var(--danger); }
 .lk-dialog__head .lk-iconbtn, .lk-guide__head .lk-iconbtn { flex: none; }
 .lk-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 
+/* ---------- Patron survey: floating button and dialog ---------- */
+/* Bottom left: over the history sidebar on tool screens, so it never covers the composer or its send button. */
+.lk-btn.lk-survey-btn {
+  position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: 40;
+  background: var(--surface-raised); border-color: var(--border-strong); border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+}
+.lk-btn.lk-survey-btn:hover { background: var(--surface-hover); }
+/* Pages that scroll stop above the button, so it never covers what a patron is reading. */
+body:has(.lk-survey-btn) .page-container:not(:has(.lk-tool)) {
+  height: calc(100vh - var(--target-min) - var(--space-6)); border-bottom: 1px solid var(--border);
+}
+body:has(.lk-survey-btn):has(.lk-info, .lk-auth-single)::after {
+  content: ""; position: fixed; inset: auto 0 0; z-index: 39; height: calc(var(--target-min) + var(--space-6));
+  background: var(--surface); border-top: 1px solid var(--border);
+}
+/* Room to scroll the last row clear of the button. */
+.lk-tool__sidebar, .lk-info, .lk-auth, .lk-auth-single { padding-bottom: calc(var(--target-min) + var(--space-6)); }
+
+.lk-survey { width: min(640px, calc(100vw - 2 * var(--space-4))); }
+.lk-survey .lk-dialog__inner { max-height: calc(100vh - 2 * var(--space-4) - 2px); }
+.lk-survey__body {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-6);
+  /* The side padding keeps focus rings from being clipped by the scroll area. */
+  margin: 0 calc(var(--space-2) * -1); padding: 0 var(--space-2) var(--space-3);
+}
+.lk-survey__body .lk-heading:focus { outline: none; }
+.lk-survey__lead { color: var(--ink-muted); }
+.lk-survey__question { min-width: 0; border: 0; }
+.lk-survey__legend { margin-bottom: var(--space-3); font: 700 18px/26px var(--font-sans); color: var(--ink); }
+.lk-survey__options { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-2); }
+.lk-survey__options--stacked { grid-auto-flow: row; }
+.lk-survey__option {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  min-height: var(--target-lg); padding: var(--space-2) var(--space-4);
+  font: 700 18px/24px var(--font-sans); color: var(--ink); background: var(--surface-raised);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-md); cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.lk-survey__options--stacked .lk-survey__option { justify-content: flex-start; min-height: var(--target-min); }
+.lk-survey__option:hover { background: var(--surface-hover); border-color: var(--ink); }
+.lk-survey__option:has(:checked) { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.lk-survey__option:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.lk-survey__detail { font-weight: 400; }
+.lk-survey__anchors { display: flex; justify-content: space-between; margin-top: var(--space-2); font: 400 15px/22px var(--font-sans); color: var(--ink-muted); }
+.lk-survey .lk-dialog__actions { margin-top: 0; padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.lk-survey__skip { margin-right: auto; }
+@media (forced-colors: active) {
+  .lk-survey__option:has(:checked) { outline: 3px solid Highlight; }
+}
+@media (max-width: 900px) {
+  /* The sidebar is a drawer here, so keep a strip under the composer for the button. */
+  .lk-tool__main { padding-bottom: calc(var(--target-min) + var(--space-5)); }
+}
+@media (max-width: 480px) {
+  .lk-survey .lk-dialog__inner { padding: var(--space-4); }
+  .lk-survey__option { padding: var(--space-2); }
+}
+
 /* Bar chart: each tool's bar uses the tool color; other series use the fixed order red, cobalt, sun, pink, green */
 .lk-chart { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .lk-chart__row { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); align-items: center; gap: var(--space-2) var(--space-4); }
