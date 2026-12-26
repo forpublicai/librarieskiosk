@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { generateImage, getNanogptKey } from '@/lib/nanogpt';
-import { deductCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
+import { deductCredits, getGuestLimit, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
 import { persistImageResult } from '@/lib/mediaPersistence';
@@ -31,7 +31,8 @@ export async function POST(request: NextRequest) {
                 await deductCredits(authResult.user.userId, creditCost);
             } catch (error) {
                 if (error instanceof InsufficientCreditsError) {
-                    return NextResponse.json({ error: 'Insufficient credits' }, { status: 402 });
+                    const guestLimit = await getGuestLimit(authResult.user, creditCost);
+                    return NextResponse.json({ error: 'Insufficient credits', guestLimit }, { status: 402 });
                 }
                 throw error;
             }

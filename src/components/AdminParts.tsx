@@ -21,6 +21,7 @@ const STATUS: Record<string, { label: string; icon: IconName; tone: 'success' | 
     APPROVED: { label: 'Approved', icon: 'check', tone: 'success' },
     PENDING: { label: 'Waiting', icon: 'alert', tone: 'warning' },
     BANNED: { label: 'Suspended', icon: 'alert', tone: 'danger' },
+    PAUSED: { label: 'Paused', icon: 'alert', tone: 'warning' },
 };
 
 /** Account status as an icon and a word. The color goes on the icon only. */

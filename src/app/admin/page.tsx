@@ -47,6 +47,9 @@ type AdminTab = 'accounts' | 'requests' | 'resources';
 
 const MESSAGE_MS = 8000;
 
+/** All guests at a library share one account, so its username means nothing to a librarian. */
+const accountName = (account: UserAccount) => (account.role === 'GUEST' ? 'Guests at this library' : account.username);
+
 const plural = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
 
 export default function AdminPage() {
@@ -58,6 +61,7 @@ export default function AdminPage() {
     const [adminLibrary, setAdminLibrary] = useState('');
     const [loadingAction, setLoadingAction] = useState<string | null>(null);
     const [sendCreditsModal, setSendCreditsModal] = useState<{ userId: string; username: string } | null>(null);
+    const [guestsToPause, setGuestsToPause] = useState<UserAccount | null>(null);
     const [sendAmount, setSendAmount] = useState(10);
     const [sendError, setSendError] = useState('');
     const [tab, setTab] = useState<AdminTab>('accounts');
@@ -118,7 +122,9 @@ export default function AdminPage() {
                 body: JSON.stringify({ userId: account.id, status }),
             });
             if (res.ok) {
-                showMessage(status === 'APPROVED' ? `${account.username} can now use the kiosk.` : `${account.username} is suspended.`);
+                const name = accountName(account);
+                const stopped = account.role === 'GUEST' ? 'Guest use is paused.' : `${name} is suspended.`;
+                showMessage(status === 'APPROVED' ? `${name} can now use the kiosk.` : stopped);
                 loadData();
             } else {
                 const data = await res.json();
@@ -129,7 +135,7 @@ export default function AdminPage() {
     };
 
     const openSendCredits = (account: UserAccount) => {
-        setSendCreditsModal({ userId: account.id, username: account.username });
+        setSendCreditsModal({ userId: account.id, username: accountName(account) });
         setSendAmount(10);
         setSendError('');
         // Reload so the pool cap is current (for example, after Monday's renewal).
@@ -267,10 +273,10 @@ export default function AdminPage() {
                                         {users.map((u) => (
                                             <tr key={u.id}>
                                                 <th scope="row" className="lk-table__name">
-                                                    {u.username}
+                                                    {accountName(u)}
                                                     {u.role === 'ADMIN' && <span className="lk-table__sub">{ROLE_NAMES.ADMIN}</span>}
                                                 </th>
-                                                <td><StatusLabel status={u.status} /></td>
+                                                <td><StatusLabel status={u.role === 'GUEST' && u.status === 'BANNED' ? 'PAUSED' : u.status} /></td>
                                                 <td className="lk-table__num" title={formatCreditRenewalTitle(u.creditsRenewAt)}>{u.credits}</td>
                                                 <td className="lk-table__num">{u.totalUsage}</td>
                                                 {TOOL_COLUMNS.map((t) => (
@@ -279,14 +285,15 @@ export default function AdminPage() {
                                                 <td>{new Date(u.createdAt).toLocaleDateString()}</td>
                                                 <td>
                                                     {u.role !== 'ADMIN' && (
-                                                        <div className="lk-row-actions">
+                                                        // The longer guest button stacks on narrow screens instead of widening the table.
+                                                        <div className="lk-row-actions" style={u.role === 'GUEST' ? { flexWrap: 'wrap' } : undefined}>
                                                             {u.status !== 'APPROVED' && (
                                                                 <Button
                                                                     icon="check"
                                                                     onClick={() => handleStatusChange(u, 'APPROVED')}
                                                                     disabled={loadingAction === u.id}
                                                                 >
-                                                                    Approve
+                                                                    {u.role === 'GUEST' ? 'Resume guest use' : 'Approve'}
                                                                 </Button>
                                                             )}
                                                             <Button
@@ -299,10 +306,10 @@ export default function AdminPage() {
                                                             {u.status !== 'BANNED' && (
                                                                 <Button
                                                                     variant="danger"
-                                                                    onClick={() => handleStatusChange(u, 'BANNED')}
+                                                                    onClick={() => (u.role === 'GUEST' ? setGuestsToPause(u) : handleStatusChange(u, 'BANNED'))}
                                                                     disabled={loadingAction === u.id}
                                                                 >
-                                                                    Suspend
+                                                                    {u.role === 'GUEST' ? 'Pause guest use' : 'Suspend'}
                                                                 </Button>
                                                             )}
                                                         </div>
@@ -363,6 +370,32 @@ export default function AdminPage() {
                     </section>
                 )}
             </main>
+
+            <Dialog
+                open={guestsToPause !== null}
+                title="Pause guest use?"
+                onClose={() => setGuestsToPause(null)}
+                actions={
+                    <>
+                        <Button variant="quiet" onClick={() => setGuestsToPause(null)}>Cancel</Button>
+                        <Button
+                            variant="danger"
+                            onClick={() => {
+                                if (!guestsToPause) return;
+                                handleStatusChange(guestsToPause, 'BANNED');
+                                setGuestsToPause(null);
+                            }}
+                        >
+                            Pause guest use
+                        </Button>
+                    </>
+                }
+            >
+                <p>
+                    Every guest at this library will be stopped right away, in every tool, including Chat.
+                    People with their own account can keep working. You can resume guest use at any time.
+                </p>
+            </Dialog>
 
             <Dialog
                 open={sendCreditsModal !== null}

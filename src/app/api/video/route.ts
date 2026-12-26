@@ -5,6 +5,7 @@ import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { submitVideoGeneration, getNanogptKey } from '@/lib/nanogpt';
 import {
     deductCredits,
+    getGuestLimit,
     refundCredits,
     logUsage,
     calculateCredits,
@@ -13,6 +14,13 @@ import {
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
 import { createPendingVideoSession } from '@/lib/mediaPersistence';
+import { GUEST_VIDEO_LIMIT } from '@/lib/guestLimits';
+import {
+    claimGuestVideo,
+    releaseGuestVideo,
+    setGuestVideoRun,
+    type GuestVideoClaim,
+} from '@/lib/guestVideos';
 import modelConfig from '@/config/models.json';
 
 export async function POST(request: NextRequest) {
@@ -39,11 +47,28 @@ export async function POST(request: NextRequest) {
     const durationSec = Number(duration) === 10 ? 10 : 6;
     const creditCost = calculateCredits('video', durationSec);
 
+    let guestVideo: GuestVideoClaim | null = null;
+    if (isGuest) {
+        const { jti } = authResult.user;
+        if (!jti) {
+            return NextResponse.json({ error: 'Session expired', code: 'SESSION_EXPIRED' }, { status: 401 });
+        }
+        guestVideo = await claimGuestVideo(jti);
+        if (!guestVideo) {
+            return NextResponse.json(
+                { error: 'Guest video limit reached', guestLimit: GUEST_VIDEO_LIMIT },
+                { status: 429 }
+            );
+        }
+    }
+
     try {
         await deductCredits(authResult.user.userId, creditCost);
     } catch (error) {
+        if (guestVideo) await releaseGuestVideo(guestVideo);
         if (error instanceof InsufficientCreditsError) {
-            return NextResponse.json({ error: 'Insufficient credits', required: creditCost }, { status: 402 });
+            const guestLimit = await getGuestLimit(authResult.user, creditCost);
+            return NextResponse.json({ error: 'Insufficient credits', required: creditCost, guestLimit }, { status: 402 });
         }
         throw error;
     }
@@ -61,6 +86,7 @@ export async function POST(request: NextRequest) {
             getNanogptKey(authResult.user.library),
             durationSec
         );
+        if (guestVideo && result.runId) await setGuestVideoRun(guestVideo, result.runId);
 
         let mediaSessionId: string | null = null;
         if (isR2Enabled() && result.runId) {
@@ -84,6 +110,11 @@ export async function POST(request: NextRequest) {
         await refundCredits(authResult.user.userId, creditCost).catch((refundErr) => {
             console.error('Video submit refund failed:', refundErr);
         });
+        if (guestVideo) {
+            await releaseGuestVideo(guestVideo).catch((releaseErr) => {
+                console.error('Guest video release failed:', releaseErr);
+            });
+        }
         console.error('Video submit error:', error);
         return NextResponse.json(
             { error: error instanceof Error ? error.message : 'Video generation failed' },

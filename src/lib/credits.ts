@@ -3,6 +3,8 @@ import 'server-only';
 import { prisma } from './db';
 import { getFixedWeeklyRenewalWindow, nextFixedWeeklyRenewAt } from './creditRenewalWindow';
 import { CREDIT_COSTS, calculateCredits } from './creditCosts';
+import { guestCreditLimit, type GuestLimit } from './guestLimits';
+import type { TokenPayload } from './auth';
 
 export class InsufficientCreditsError extends Error {
     constructor() {
@@ -289,6 +291,15 @@ export async function getBalance(userId: string): Promise<number> {
         select: { credits: true },
     });
     return user?.credits ?? 0;
+}
+
+/**
+ * What to tell a guest whose library has too few guest credits.
+ * Undefined for other roles, which spend their own credits.
+ */
+export async function getGuestLimit(user: TokenPayload, required: number): Promise<GuestLimit | undefined> {
+    if (user.role !== 'GUEST') return undefined;
+    return guestCreditLimit(await getBalance(user.userId), required);
 }
 
 /**

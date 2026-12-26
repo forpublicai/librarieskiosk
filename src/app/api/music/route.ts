@@ -13,7 +13,7 @@ const MUSIC_POLL_BUDGET_MS = 160_000;
 import { NextRequest, NextResponse } from 'next/server';
 import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { generateMusic, getNanogptKey } from '@/lib/nanogpt';
-import { deductCredits, refundCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
+import { deductCredits, getGuestLimit, refundCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
 import { persistMusicResult } from '@/lib/mediaPersistence';
@@ -70,7 +70,8 @@ export async function POST(request: NextRequest) {
                 creditsDeducted = true;
             } catch (error) {
                 if (error instanceof InsufficientCreditsError) {
-                    return NextResponse.json({ error: 'Insufficient credits', required: creditCost }, { status: 402 });
+                    const guestLimit = await getGuestLimit(authResult.user, creditCost);
+                    return NextResponse.json({ error: 'Insufficient credits', required: creditCost, guestLimit }, { status: 402 });
                 }
                 throw error;
             }

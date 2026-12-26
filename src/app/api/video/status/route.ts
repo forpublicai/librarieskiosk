@@ -6,6 +6,7 @@ import { pollVideoStatus, getNanogptKey } from '@/lib/nanogpt';
 import { isR2Enabled } from '@/lib/env';
 import { finalizeVideoUpload } from '@/lib/mediaPersistence';
 import { settleCreditHold } from '@/lib/credits';
+import { releaseGuestVideo } from '@/lib/guestVideos';
 import { prisma } from '@/lib/db';
 
 export async function GET(request: NextRequest) {
@@ -20,7 +21,8 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'runId is required' }, { status: 400 });
     }
 
-    const isGuest = authResult.user.role === 'GUEST';
+    const { role, jti } = authResult.user;
+    const isGuest = role === 'GUEST';
 
     try {
         const status = await pollVideoStatus(runId, getNanogptKey(authResult.user.library));
@@ -53,6 +55,9 @@ export async function GET(request: NextRequest) {
                 await settleCreditHold(heldRow.id, 'refund');
             }
         }
+
+        // The guest got no clip, so it does not count toward their visit.
+        if (isGuest && jti && isFailed) await releaseGuestVideo({ jti, runId });
 
         // GUEST or R2 disabled or non-terminal: return raw status.
         if (!finalized || !finalized.mediaSessionId) {
