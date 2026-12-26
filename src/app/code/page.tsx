@@ -68,6 +68,8 @@ export default function CodePage() {
     const [errorReplies, setErrorReplies] = useState<string[]>([]);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    // Read out once by screen readers when a reply ends, instead of every streamed word.
+    const [announcement, setAnnouncement] = useState('');
     const isGuest = user?.role === 'GUEST';
     const hydratedRef = useRef(false);
 
@@ -83,7 +85,7 @@ export default function CodePage() {
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
+    }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
 
     useEffect(() => {
         if (token && !isGuest) loadConversations();
@@ -181,6 +183,7 @@ export default function CodePage() {
     const handleNewChat = () => {
         setMessages([]);
         setActiveConvId(null);
+        setAnnouncement('');
     };
 
     const handleDeleteConversation = async (id: string) => {
@@ -202,10 +205,12 @@ export default function CodePage() {
         setMessages(newMessages);
         setInput('');
         setIsStreaming(true);
+        setAnnouncement('');
 
         const controller = new AbortController();
         abortRef.current = controller;
         let assistantContent = '';
+        let outcome = '';
 
         try {
             const res = await fetch('/api/code', {
@@ -259,6 +264,7 @@ export default function CodePage() {
             const finalMessages = [...newMessages, { role: 'assistant' as const, content: assistantContent }];
             setMessages(finalMessages);
             scheduleSave(finalMessages, activeConvId);
+            outcome = assistantContent.trim() ? 'Answer ready' : '';
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {
@@ -268,6 +274,7 @@ export default function CodePage() {
                     : newMessages;
                 setMessages(stoppedMessages);
                 scheduleSave(stoppedMessages, activeConvId);
+                outcome = 'Answer stopped';
                 await refreshUser();
             } else {
                 const errorContent = `Error: ${err instanceof Error ? err.message : 'Something went wrong'}`;
@@ -280,6 +287,7 @@ export default function CodePage() {
         } finally {
             abortRef.current = null;
             setIsStreaming(false);
+            setAnnouncement(outcome);
         }
     };
 
@@ -381,6 +389,7 @@ export default function CodePage() {
                         <div ref={messagesEndRef} />
                     </div>
                 </div>
+                <p className="lk-sr" role="status">{announcement}</p>
 
                 <div className="lk-dock">
                     <div className="lk-dock__inner">

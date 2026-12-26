@@ -1,9 +1,11 @@
 'use client';
 
 import CopyButton from '@/components/CopyButton';
+import Markdown from '@/components/Markdown';
+import PrintButton from '@/components/PrintButton';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Notice from '@/components/ui/Notice';
-import { formatAssistantMessage } from '@/lib/formatMessage';
+import { settlePartialMarkdown } from '@/lib/partialMarkdown';
 
 // The chat and code screens store a failed reply as "Error: <detail>".
 const ERROR_PREFIX = 'Error: ';
@@ -12,7 +14,7 @@ interface AssistantReplyProps {
     content: string;
     /** The page created this reply from a failed request. A real reply that starts with "Error: " stays a reply. */
     failed?: boolean;
-    /** The reply is still streaming in: hide the Copy action. */
+    /** The reply is still streaming in: hide the Copy and Print actions. */
     streaming?: boolean;
 }
 
@@ -28,8 +30,16 @@ export default function AssistantReply({ content, failed, streaming }: Assistant
     }
 
     return (
-        <ChatMessage role="assistant" actions={!streaming && <CopyButton text={content} />}>
-            <div dangerouslySetInnerHTML={{ __html: formatAssistantMessage(content) }} />
+        <ChatMessage
+            role="assistant"
+            actions={!streaming && (
+                <>
+                    <CopyButton text={content} />
+                    <PrintButton><Markdown text={content} /></PrintButton>
+                </>
+            )}
+        >
+            <Markdown text={streaming ? settlePartialMarkdown(content) : content} />
         </ChatMessage>
     );
 }

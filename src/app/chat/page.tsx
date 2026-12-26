@@ -53,6 +53,8 @@ export default function ChatPage() {
     const abortRef = useRef<AbortController | null>(null);
     // Error replies this page made in this visit, so only they show as a failure notice.
     const [errorReplies, setErrorReplies] = useState<string[]>([]);
+    // Read out once by screen readers when a reply ends, instead of every streamed word.
+    const [announcement, setAnnouncement] = useState('');
     const isGuest = user?.role === 'GUEST';
     const hydratedRef = useRef(false);
 
@@ -62,7 +64,7 @@ export default function ChatPage() {
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages]);
+    }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
 
     useEffect(() => {
         if (token && !isGuest) loadConversations();
@@ -144,6 +146,7 @@ export default function ChatPage() {
     const handleNewChat = () => {
         setMessages([]);
         setActiveConvId(null);
+        setAnnouncement('');
     };
 
     const handleDeleteConversation = async (id: string) => {
@@ -184,10 +187,12 @@ export default function ChatPage() {
         setMessages(newMessages);
         setInput('');
         setIsStreaming(true);
+        setAnnouncement('');
 
         const controller = new AbortController();
         abortRef.current = controller;
         let assistantContent = '';
+        let outcome = '';
 
         try {
             const res = await fetch('/api/chat', {
@@ -265,6 +270,7 @@ export default function ChatPage() {
             const finalMessages = [...newMessages, { role: 'assistant' as const, content: finalContent }];
             setMessages(finalMessages);
             scheduleSave(finalMessages, activeConvId);
+            outcome = assistantContent.trim() ? 'Answer ready' : finalContent;
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {
@@ -274,6 +280,7 @@ export default function ChatPage() {
                     : newMessages;
                 setMessages(stoppedMessages);
                 scheduleSave(stoppedMessages, activeConvId);
+                outcome = 'Answer stopped';
                 await refreshUser();
             } else {
                 const errorContent = `Error: ${err instanceof Error ? err.message : 'Something went wrong'}`;
@@ -286,6 +293,7 @@ export default function ChatPage() {
         } finally {
             abortRef.current = null;
             setIsStreaming(false);
+            setAnnouncement(outcome);
         }
     };
 
@@ -366,6 +374,7 @@ export default function ChatPage() {
                         <div ref={messagesEndRef} />
                     </div>
                 </div>
+                <p className="lk-sr" role="status">{announcement}</p>
 
                 <div className="lk-dock" data-tour="chat-input">
                     <div className="lk-dock__inner">

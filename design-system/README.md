@@ -108,7 +108,8 @@ The kiosk has real shapes, not soft blobs. They come from three sources: the log
 ## Chat
 
 - The patron's messages sit on the right in a `cobalt` bubble with `on-cobalt` text, `radius-lg`, max 80% wide.
-- The AI's replies sit on the left with no bubble, full column width, `body-lg` `ink`. Under each reply: Copy and, for media, Download, as quiet buttons.
+- The AI's replies sit on the left with no bubble, full column width, `body-lg` `ink`. Under each reply: Copy and Print, and for media Download (pictures also have Print), as quiet buttons.
+- Replies can hold headings, lists, tables, links and code. A link shows its address beside it. Print puts one reply or picture alone on paper.
 - No avatars. While the AI works, show "Thinking…" with the spinner, and turn send into Stop.
 - Example prompts are chips above an empty composer, never once a chat has started.
 - The composer is one box (`radius-xl`, 2px `border-strong`, `shadow-sm`) that grows to six lines. Enter sends. Shift + Enter makes a new line. A `small` hint says so, and shows the credit cost on paid tools.
