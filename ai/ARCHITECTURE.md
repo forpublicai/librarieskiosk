@@ -100,7 +100,7 @@ The five isolation axes:
 | Axis | Source of truth | Enforcement point |
 |------|----------------|------------------|
 | Patron membership | `User.library` | signup whitelist + every generation route reads it from the JWT |
-| Credit pool | `Library.poolRemaining` | `/api/admin/credits` (admin sends from pool) |
+| Credit pool | `Library.poolRemaining` | `/api/admin/credit-pool` (admin sends from pool) |
 | Concurrent sessions | `Library.maxConcurrentSessions` | login + signup capacity check |
 | NanoGPT billing | `NANOGPT_API_KEY_<SLUG>` env var | `getNanogptKey(library)` at call time |
 | Guest pool | `User.library` on `guest_<slug>` row | `/api/auth/guest` chooses by `kiosk_library` cookie |
