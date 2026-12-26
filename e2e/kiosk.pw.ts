@@ -1,56 +1,6 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { jwtVerify } from 'jose';
-
-const access = process.env.KIOSK_ACCESS_TOKEN!;
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-
-const test = base.extend<{ expected: Set<string> }>({
-    expected: [async ({ page, baseURL }, use) => {
-        const errors: string[] = [];
-        const expected = new Set<string>();
-        page.on('pageerror', error => errors.push(error.message));
-        page.on('console', message => {
-            if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
-                errors.push(message.text());
-            }
-        });
-        page.on('response', response => {
-            const url = new URL(response.url());
-            if (url.origin !== baseURL || response.status() < 400) return;
-            const failure = response.status() + ' ' + url.pathname;
-            if (!expected.delete(failure)) errors.push(failure);
-        });
-        await use(expected);
-        expect(errors).toEqual([]);
-        expect([...expected]).toEqual([]);
-    }, { auto: true }],
-});
-
-async function visit(page: Page, path: string, title: string) {
-    expect((await page.goto(path))?.status()).toBe(200);
-    await expect(page.locator('h1')).toHaveText(title);
-    await expect(page.locator('h1')).toBeVisible();
-}
-
-async function unlock(page: Page) {
-    await visit(page, '/l/pottsboro_tx?access=' + access, 'Sign in');
-    await expect(page).toHaveURL('/');
-    expect(await page.context().cookies()).toContainEqual(expect.objectContaining({
-        name: 'kiosk_library', value: 'pottsboro_tx',
-    }));
-}
-
-async function login(page: Page, username: string, password = 'test-admin') {
-    await page.getByLabel('Username').fill(username);
-    await page.getByLabel('Password', { exact: true }).fill(password);
-    await button(page, 'Sign in').click();
-}
-
-async function guest(page: Page) {
-    await unlock(page);
-    await button(page, 'Continue as guest').click();
-    await expect(page.locator('h1')).toHaveText('What would you like to do today?');
-}
+import { access, button, guest, login, test, unlock, visit } from './fixtures';
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
     for (const path of ['/', '/?access=wrong', '/chat']) {

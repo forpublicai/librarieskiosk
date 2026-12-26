@@ -24,6 +24,7 @@ const ICONS = {
     help: [['c', 12, 12, 9], ['p', 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3'], ['p', 'M12 17h.01']],
     check: [['p', 'M5 12.5l4.5 4.5L19 7']],
     alert: [['c', 12, 12, 9], ['p', 'M12 7v6'], ['p', 'M12 16.5h.01']],
+    survey: [['r', 5, 3, 14, 18, 2], ['p', 'M9 8h6M9 12h6M9 16h3']],
     menu: [['p', 'M4 6h16M4 12h16M4 18h16']],
     close: [['p', 'M6 6l12 12M18 6L6 18']],
 } satisfies Record<string, IconPart[]>;

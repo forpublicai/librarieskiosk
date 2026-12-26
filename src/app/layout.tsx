@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Lato } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/components/AuthProvider";
+import { SurveyProvider } from "@/components/SurveyProvider";
 
 const lato = Lato({
   subsets: ["latin"],
@@ -31,7 +32,7 @@ export default function RootLayout({
       </head>
       <body>
         <AuthProvider>
-          {children}
+          <SurveyProvider>{children}</SurveyProvider>
         </AuthProvider>
       </body>
     </html>
