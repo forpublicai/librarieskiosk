@@ -61,6 +61,8 @@ export interface SurveyAnswers {
 export interface SurveySubmission extends SurveyAnswers {
     trigger: SurveyTrigger;
     sessionLength?: SessionLength;
+    /** The signed-in patron's library. The server stores it only if it is a known Library.name. */
+    libraryName?: string;
 }
 
 /** Milliseconds since sign-in, or null when the start is unknown or in the future. */
@@ -116,6 +118,7 @@ export function parseSurvey(body: unknown): { survey: SurveySubmission } | { err
 
     if (!isTrigger(input.trigger)) return { error: 'Invalid trigger' };
     if (!missing(input.sessionLength) && !isSessionLength(input.sessionLength)) return { error: 'Invalid sessionLength' };
+    if (!missing(input.libraryName) && typeof input.libraryName !== 'string') return { error: 'Invalid libraryName' };
 
     const answers: Record<string, unknown> = {};
     for (const [field, isValid] of Object.entries(RULES)) {
@@ -138,6 +141,7 @@ export function parseSurvey(body: unknown): { survey: SurveySubmission } | { err
             ...(answers as SurveyAnswers),
             trigger: input.trigger as SurveyTrigger,
             ...(missing(input.sessionLength) ? {} : { sessionLength: input.sessionLength as SessionLength }),
+            ...(missing(input.libraryName) ? {} : { libraryName: input.libraryName as string }),
         },
     };
 }

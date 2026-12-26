@@ -9,6 +9,8 @@ async function sql(query: string): Promise<Record<string, unknown>[]> {
     const { columnNames, rows } = await (await database).queryRaw({ sql: query, args: [], argTypes: [] });
     return rows.map(row => Object.fromEntries(columnNames.map((name, i) => [name, row[i]])));
 }
+/** Without the kiosk's own library cookie, a saved library name can only come from the session. */
+const forgetKioskLibrary = (page: Page) => page.context().clearCookies({ name: 'kiosk_library' });
 const savedSurveys = () => sql('SELECT * FROM "SurveyResponse"');
 
 test.beforeEach(async ({ page }) => {
@@ -54,6 +56,7 @@ async function expectCleanNextGuest(page: Page, oldPrompt: string) {
 
 test('floating button opens the survey and saves every answer without identity', async ({ page }) => {
     await guest(page);
+    await forgetKioskLibrary(page);
     const opener = button(page, 'Quick survey');
     await opener.click();
     await choose(page, FAMILIAR, '4');
@@ -83,7 +86,7 @@ test('floating button opens the survey and saves every answer without identity',
     // toEqual on the whole row: a new column that could identify a patron fails here.
     expect(row).toEqual({
         id: expect.stringMatching(/^[0-9a-f-]{36}$/), submittedAt: expect.stringMatching(/T\d\d:00:00/),
-        trigger: 'button', sessionLength: 'under_5_min',
+        libraryName: 'Pottsboro, TX', trigger: 'button', sessionLength: 'under_5_min',
         aiFamiliarity: 4, kioskUsefulness: 5, aiFrequency: 'occasionally', increasedInterest: 'unsure', hasSubscription: false,
         experienceRating: 3, completedTasks: true, tasksCompleted: 5, usedGuide: true, guideHelpfulness: 2, usedBefore: true,
         comment: 'More chairs, please',
@@ -114,6 +117,7 @@ for (const ending of ['skip', 'escape', 'walk away', 'submit']) {
     test('ending a longer session offers the survey after the wipe: ' + ending, async ({ page }) => {
         await guest(page);
         await chat(page, 'Private question');
+        await forgetKioskLibrary(page);
         await page.clock.fastForward('05:01');
         await button(page, 'End session').click();
         await expect(survey(page)).toHaveAccessibleName('How was your visit?');
@@ -139,8 +143,8 @@ for (const ending of ['skip', 'escape', 'walk away', 'submit']) {
         }
         await expectWiped(page);
         await expectCleanNextGuest(page, 'Private question');
-        expect(await sql('SELECT "trigger", "sessionLength", "aiFamiliarity" FROM "SurveyResponse"'))
-            .toEqual(ending === 'submit' ? [{ trigger: 'exit', sessionLength: '5_to_15_min', aiFamiliarity: 1 }] : []);
+        expect(await sql('SELECT "libraryName", "trigger", "sessionLength", "aiFamiliarity" FROM "SurveyResponse"'))
+            .toEqual(ending === 'submit' ? [{ libraryName: 'Pottsboro, TX', trigger: 'exit', sessionLength: '5_to_15_min', aiFamiliarity: 1 }] : []);
     });
 }
 
@@ -280,7 +284,8 @@ test('survey API rejects bad input, and a failed save never traps the patron', a
     await expect(question(page, TASKS_DONE).getByRole('radio', { name: 'No' })).toBeChecked();
     await button(page, 'Send answers').click();
     await expect(survey(page)).toHaveAccessibleName('Thank you');
-    expect(await savedSurveys()).toHaveLength(1);
+    // Nobody is signed in here, so the library comes from the kiosk's cookie.
+    expect(await savedSurveys()).toMatchObject([{ libraryName: 'Pottsboro, TX', completedTasks: false }]);
     await button(page, 'Done').click();
 
     // A server that never answers must not hold the patron either.

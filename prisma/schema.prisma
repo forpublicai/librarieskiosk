@@ -160,11 +160,12 @@ model CreditRequest {
   @@index([userId])
 }
 
-// Anonymous patron survey. Do not add a user, library, session or IP reference.
+// Anonymous patron survey. Do not add a user, session or IP reference.
 // The id is random (a cuid contains the creation time) and submittedAt is cut to the hour.
 model SurveyResponse {
   id                String   @id @default(uuid())
   submittedAt       DateTime
+  libraryName       String?  // Library.name, or null when the kiosk has no library
   trigger           String   // button, exit
   sessionLength     String?  // under_5_min, 5_to_15_min, 15_to_30_min, over_30_min
   aiFamiliarity     Int?     // 1-5
@@ -180,5 +181,5 @@ model SurveyResponse {
   usedBefore        Boolean?
   comment           String?  @db.Text
 
-  @@index([submittedAt])
+  @@index([libraryName, submittedAt])
 }

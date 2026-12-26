@@ -2,6 +2,7 @@
 CREATE TABLE "SurveyResponse" (
     "id" TEXT NOT NULL,
     "submittedAt" TIMESTAMP(3) NOT NULL,
+    "libraryName" TEXT,
     "trigger" TEXT NOT NULL,
     "sessionLength" TEXT,
     "aiFamiliarity" INTEGER,
@@ -21,4 +22,4 @@ CREATE TABLE "SurveyResponse" (
 );
 
 -- CreateIndex
-CREATE INDEX "SurveyResponse_submittedAt_idx" ON "SurveyResponse"("submittedAt");
+CREATE INDEX "SurveyResponse_libraryName_submittedAt_idx" ON "SurveyResponse"("libraryName", "submittedAt");

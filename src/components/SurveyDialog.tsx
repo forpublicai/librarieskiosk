@@ -97,6 +97,7 @@ interface SurveyDialogProps {
     open: boolean;
     trigger: SurveyTrigger;
     sessionLength?: SessionLength;
+    libraryName?: string;
     onSent: () => void;
     onClose: () => void;
 }
@@ -106,7 +107,7 @@ export default function SurveyDialog({ open, ...rest }: SurveyDialogProps) {
     return open ? <OpenSurveyDialog {...rest} /> : null;
 }
 
-function OpenSurveyDialog({ trigger, sessionLength, onSent, onClose }: Omit<SurveyDialogProps, 'open'>) {
+function OpenSurveyDialog({ trigger, sessionLength, libraryName, onSent, onClose }: Omit<SurveyDialogProps, 'open'>) {
     const [answers, setAnswers] = useState<SurveyAnswers>({});
     const [step, setStep] = useState<1 | 2>(1);
     const [status, setStatus] = useState<'editing' | 'sending' | 'sent'>('editing');
@@ -164,7 +165,7 @@ function OpenSurveyDialog({ trigger, sessionLength, onSent, onClose }: Omit<Surv
 
     const send = async () => {
         const { comment, ...choices } = answers;
-        const survey: SurveySubmission = { ...choices, trigger, sessionLength };
+        const survey: SurveySubmission = { ...choices, trigger, sessionLength, libraryName };
         if (comment?.trim()) survey.comment = comment.trim();
         if (Object.keys(choices).length === 0 && !survey.comment) {
             setProblem('empty');
@@ -240,7 +241,8 @@ function OpenSurveyDialog({ trigger, sessionLength, onSent, onClose }: Omit<Surv
             <div className="lk-survey__body" ref={bodyRef}>
                 <p className="lk-survey__lead">
                     {trigger === 'exit' && 'Your session has ended. '}
-                    This survey is optional and anonymous. Leave out any question you like.
+                    This survey is optional and anonymous. We save the library’s name, never yours.
+                    Leave out any question you like.
                 </p>
                 <h3 className="lk-heading" ref={headingRef} tabIndex={-1}>
                     {step === 1 ? 'Step 1 of 2: You and AI' : 'Step 2 of 2: Your visit'}

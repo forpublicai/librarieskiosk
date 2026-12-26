@@ -31,8 +31,8 @@ describe('parseSurvey', () => {
     it('keeps only known fields', () => {
         expect(parseSurvey({
             trigger: 'exit', sessionLength: '5_to_15_min', aiFamiliarity: 1, usedBefore: false, comment: ' ok ',
-            username: 'patron', ip: '10.0.0.1', library: 'Pottsboro, TX', submittedAt: '2020-01-01', id: 'x',
-        })).toEqual({ survey: { trigger: 'exit', sessionLength: '5_to_15_min', aiFamiliarity: 1, usedBefore: false, comment: 'ok' } });
+            username: 'patron', ip: '10.0.0.1', library: 'x', libraryName: 'Pottsboro, TX', submittedAt: '2020-01-01', id: 'x',
+        })).toEqual({ survey: { trigger: 'exit', sessionLength: '5_to_15_min', libraryName: 'Pottsboro, TX', aiFamiliarity: 1, usedBefore: false, comment: 'ok' } });
     });
 
     it('accepts one answer, and null for the ones left out', () => {
@@ -45,6 +45,7 @@ describe('parseSurvey', () => {
         [[], 'Invalid survey'],
         [{ aiFamiliarity: 3 }, 'Invalid trigger'],
         [{ trigger: 'exit', sessionLength: '7 minutes', aiFamiliarity: 3 }, 'Invalid sessionLength'],
+        [{ trigger: 'exit', libraryName: 7, aiFamiliarity: 3 }, 'Invalid libraryName'],
         [{ trigger: 'exit', aiFamiliarity: 0 }, 'Invalid aiFamiliarity'],
         [{ trigger: 'exit', experienceRating: 2.5 }, 'Invalid experienceRating'],
         [{ trigger: 'exit', kioskUsefulness: '4' }, 'Invalid kioskUsefulness'],

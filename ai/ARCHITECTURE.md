@@ -134,7 +134,7 @@ User (1) ─┬─ (N) UsageLog
           └─ (N) GuideExchange      (guide quota; jti primary key)
 
 Library                            (no FK from User; matched by name string)
-SurveyResponse                     (anonymous; linked to nothing)
+SurveyResponse                     (anonymous; library name only, no FK)
 ```
 
 Notable fields and invariants:
@@ -149,7 +149,7 @@ Notable fields and invariants:
 - **Conversation.messages** is `Json` containing `[{role, content}, ...]`. Stored verbatim; chat code never replays them as a structured array on the server.
 - **ActiveSession.jti** is unique and matches the `jti` claim in the patron's JWT. Heartbeat / requireActiveSession look up by `jti`.
 - **GuideExchange.jti** is the durable per-auth-session counter for live Learning Guide questions. It covers patrons and guests, increments through an atomic guarded `updateMany`, and is lazily pruned after 24h.
-- **SurveyResponse** holds one anonymous patron survey: the answers, the trigger (`button` or `exit`), a coarse visit-length bucket and the time cut to the hour. It has no user, library, session or IP column, and the id is random, so a row can't be matched to a login. Keep it that way. See §7.1.
+- **SurveyResponse** holds one anonymous patron survey: the answers, the library name, the trigger (`button` or `exit`), a coarse visit-length bucket and the time cut to the hour. It has no user, session or IP column, and the id is random. Do not add finer times or visit details: together with the library name they could point to one visit at a small library. See §7.1.
 
 ## 5. Request flows
 
@@ -226,6 +226,7 @@ Notable fields and invariants:
 - The exit survey shows only when the visit was longer than `EXIT_SURVEY_AFTER_MS` (5 minutes) and the patron has not already sent the survey in this visit. `AuthProvider` stores the start time in `localStorage['kiosk_session_started']` and removes it at logout.
 - An untouched survey warns after 2 minutes and closes 30 seconds later. Closing always drops the answers.
 - `POST /api/survey` takes no session token, because the exit survey is sent after logout. The kiosk access gate still covers it.
+- `libraryName` is taken from the session before logout wipes it. When nobody was signed in, or the name is not in the `Library` table (the legacy `Guest`), the route uses the `kiosk_library` cookie, else null. Free text from a client is never stored as a library.
 
 ## 8. Configuration
 

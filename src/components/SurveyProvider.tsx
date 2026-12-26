@@ -18,6 +18,7 @@ import {
 interface OpenSurvey {
     trigger: SurveyTrigger;
     sessionLength?: SessionLength;
+    libraryName?: string;
     /** The session it was opened in. When that session ends, the survey closes. */
     token: string | null;
 }
@@ -41,6 +42,7 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
     const [survey, setSurvey] = useState<OpenSurvey | null>(null);
     const endingRef = useRef(false);
 
+    const libraryName = user?.library;
     const isStaff = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
     const endSession = useCallback(async () => {
@@ -52,11 +54,12 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
             // Wipe the session first. The survey then opens over the sign-in page,
             // so nothing of this visit is left if the patron walks away from it.
             await logout();
-            if (offer) setSurvey({ trigger: 'exit', sessionLength: sessionLengthBucket(elapsed), token: null });
+            // This callback still holds the library name from before the wipe.
+            if (offer) setSurvey({ trigger: 'exit', sessionLength: sessionLengthBucket(elapsed), libraryName, token: null });
         } finally {
             endingRef.current = false;
         }
-    }, [isStaff, logout]);
+    }, [isStaff, libraryName, logout]);
 
     const open = survey !== null && survey.token === token;
     const showButton = !isLoading && !isStaff && !pathname.startsWith('/admin');
@@ -69,7 +72,7 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
                     className="lk-survey-btn"
                     icon="survey"
                     aria-haspopup="dialog"
-                    onClick={() => setSurvey({ trigger: 'button', sessionLength: sessionLengthBucket(elapsedNow()), token })}
+                    onClick={() => setSurvey({ trigger: 'button', sessionLength: sessionLengthBucket(elapsedNow()), libraryName, token })}
                 >
                     Quick survey
                 </Button>
@@ -78,6 +81,7 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
                 open={open}
                 trigger={survey?.trigger ?? 'button'}
                 sessionLength={survey?.sessionLength}
+                libraryName={survey?.libraryName}
                 onSent={() => { if (token) saveGuestState(SENT_KEY, true); }}
                 onClose={() => setSurvey(null)}
             />
