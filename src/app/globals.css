@@ -842,6 +842,16 @@ body:has(.lk-survey-btn):has(.lk-info, .lk-auth-single)::after {
 .lk-info .lk-lead { margin: var(--space-3) 0 0; }
 /* Help pages: stat labels carry facts a patron needs, so they use body size. */
 .lk-info .lk-stat__label { font-size: 18px; line-height: 26px; }
+.lk-resources__notice { white-space: pre-line; overflow-wrap: anywhere; }
+.lk-resources__title { display: inline-flex; align-items: center; min-height: var(--target-min); }
+.lk-resources__url { overflow-wrap: anywhere; }
+.lk-resources__qr { flex: none; border-radius: var(--radius-sm); }
+.lk-resources__form { max-width: var(--content-max); }
+.lk-resources__link {
+  display: flex; flex-direction: column; gap: var(--space-3); min-width: 0;
+  margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1px solid var(--border);
+}
+.lk-resources__link legend { float: left; padding: 0; }
 .lk-row--start { justify-content: flex-start; align-items: flex-start; flex-wrap: nowrap; }
 .lk-step-num {
   display: inline-flex; align-items: center; justify-content: center; flex: none;

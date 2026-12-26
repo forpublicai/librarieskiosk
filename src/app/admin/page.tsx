@@ -6,6 +6,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { ROLE_NAMES, StatusLabel, TOOL_COLUMNS } from '@/components/AdminParts';
 import Dialog from '@/components/Dialog';
 import Header from '@/components/Header';
+import ResourcesEditor from '@/components/ResourcesEditor';
 import Tabs from '@/components/Tabs';
 import Button from '@/components/ui/Button';
 import Notice from '@/components/ui/Notice';
@@ -42,7 +43,7 @@ interface LibraryPool {
     poolRenewAt: string | null;
 }
 
-type AdminTab = 'accounts' | 'requests';
+type AdminTab = 'accounts' | 'requests' | 'resources';
 
 const MESSAGE_MS = 8000;
 
@@ -238,6 +239,7 @@ export default function AdminPage() {
                     items={[
                         { id: 'accounts', label: `Accounts (${users.length})` },
                         { id: 'requests', label: `Requests for credits (${creditRequests.length})` },
+                        { id: 'resources', label: 'Resources' },
                     ]}
                 />
 
@@ -352,6 +354,12 @@ export default function AdminPage() {
                                 ))}
                             </ul>
                         )}
+                    </section>
+                )}
+
+                {tab === 'resources' && token && (
+                    <section id="panel-resources" role="tabpanel" aria-labelledby="tab-resources">
+                        <ResourcesEditor token={token} />
                     </section>
                 )}
             </main>

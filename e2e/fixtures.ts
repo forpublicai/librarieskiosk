@@ -31,11 +31,11 @@ export async function visit(page: Page, path: string, title: string) {
     await expect(page.locator('h1')).toBeVisible();
 }
 
-export async function unlock(page: Page) {
-    await visit(page, '/l/pottsboro_tx?access=' + access, 'Sign in');
+export async function unlock(page: Page, slug = 'pottsboro_tx') {
+    await visit(page, '/l/' + slug + '?access=' + access, 'Sign in');
     await expect(page).toHaveURL('/');
     expect(await page.context().cookies()).toContainEqual(expect.objectContaining({
-        name: 'kiosk_library', value: 'pottsboro_tx',
+        name: 'kiosk_library', value: slug,
     }));
 }
 
