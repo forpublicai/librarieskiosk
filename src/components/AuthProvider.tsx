@@ -2,8 +2,11 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import IdleWarning from '@/components/IdleWarning';
+import { useIdleSession } from '@/hooks/useIdleSession';
 import { clearAllGuestState } from '@/lib/guestSession';
 import { guideTierKey, LEGACY_GUIDE_TIER_KEY } from '@/lib/guideConstants';
+import { LAST_ACTIVITY_KEY, recordActivity } from '@/lib/idleSession';
 import { SESSION_STARTED_KEY } from '@/lib/survey';
 
 interface User {
@@ -29,7 +32,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const TOKEN_KEY = 'kiosk_token';
 const HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -37,9 +40,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [token, setToken] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const router = useRouter();
-    const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const heartbeatRef = useRef<NodeJS.Timeout | null>(null);
     const hadActivityRef = useRef(false);
+
+    /** Forget the session in this tab only. */
+    const clearTab = useCallback(() => {
+        setUser(null);
+        setToken(null);
+        clearAllGuestState();
+        router.push('/');
+    }, [router]);
+
+    // Tabs share the token in localStorage, but each keeps its own copy in
+    // React. When another tab signs out, or someone else signs in there, clear
+    // this one too. pageshow covers a page restored by the Back button.
+    useEffect(() => {
+        if (!token) return;
+        const syncSession = () => {
+            if (localStorage.getItem(TOKEN_KEY) !== token) clearTab();
+        };
+        window.addEventListener('storage', syncSession);
+        window.addEventListener('pageshow', syncSession);
+        return () => {
+            window.removeEventListener('storage', syncSession);
+            window.removeEventListener('pageshow', syncSession);
+        };
+    }, [token, clearTab]);
 
     const logout = useCallback(async () => {
         // If guest user, clean up ephemeral session data. Fire-and-forget —
@@ -74,68 +99,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
         }
 
-        setUser(null);
-        setToken(null);
-        localStorage.removeItem('kiosk_token');
+        // Someone may have signed in again while this waited. Leave them alone.
+        const current = localStorage.getItem(TOKEN_KEY);
+        if (current && current !== token) return;
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_KEY);
         localStorage.removeItem(SESSION_STARTED_KEY);
         localStorage.removeItem(LEGACY_GUIDE_TIER_KEY);
         if (user?.role === 'GUEST') {
             localStorage.removeItem(guideTierKey(user, token));
         }
-        clearAllGuestState();
-        if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-        router.push('/');
-    }, [user, token, router]);
+        clearTab();
+    }, [user, token, clearTab]);
 
-    // Inactivity timer
-    const resetTimer = useCallback(() => {
-        hadActivityRef.current = true;
-        if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        if (token) {
-            timeoutRef.current = setTimeout(() => {
-                logout();
-            }, INACTIVITY_TIMEOUT_MS);
+    const isPatron = user?.role === 'PATRON';
+    const sendHeartbeat = useCallback(async () => {
+        if (!token || !isPatron) return;
+        hadActivityRef.current = false;
+        try {
+            const res = await fetch('/api/auth/heartbeat', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.status === 401) logout();
+        } catch {
+            // network hiccup — try again next interval
         }
-    }, [token, logout]);
+    }, [token, isPatron, logout]);
 
-    useEffect(() => {
-        const events = ['mousedown', 'mousemove', 'keydown', 'touchstart', 'scroll'];
-        events.forEach((e) => window.addEventListener(e, resetTimer));
-        resetTimer();
-        return () => {
-            events.forEach((e) => window.removeEventListener(e, resetTimer));
-            if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        };
-    }, [resetTimer]);
+    const { secondsLeft, keepGoing } = useIdleSession(token, {
+        onActivity: () => { hadActivityRef.current = true; },
+        onEnd: logout,
+    });
+
+    const handleKeepGoing = () => {
+        // The server's own 10 minutes are nearly up too, so do not wait for the next tick.
+        if (keepGoing()) sendHeartbeat();
+    };
 
     // Server-side heartbeat — only pings when the user has interacted since
     // the last tick, so idle kiosks let their server session lapse.
     useEffect(() => {
-        if (!token || user?.role !== 'PATRON') return;
-        hadActivityRef.current = true; // count the login itself as activity
-        const tick = async () => {
-            if (!hadActivityRef.current) return;
-            hadActivityRef.current = false;
-            try {
-                const res = await fetch('/api/auth/heartbeat', {
-                    method: 'POST',
-                    headers: { Authorization: `Bearer ${token}` },
-                });
-                if (res.status === 401) logout();
-            } catch {
-                // network hiccup — try again next interval
-            }
-        };
-        heartbeatRef.current = setInterval(tick, HEARTBEAT_INTERVAL_MS);
-        return () => {
-            if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-        };
-    }, [token, user?.role, logout]);
+        const timer = setInterval(() => {
+            if (hadActivityRef.current) sendHeartbeat();
+        }, HEARTBEAT_INTERVAL_MS);
+        return () => clearInterval(timer);
+    }, [sendHeartbeat]);
 
     // Restore session on mount
     useEffect(() => {
-        const savedToken = localStorage.getItem('kiosk_token');
+        const savedToken = localStorage.getItem(TOKEN_KEY);
         if (savedToken) {
             setToken(savedToken);
             fetchUser(savedToken).finally(() => setIsLoading(false));
@@ -150,15 +163,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const res = await fetch('/api/auth/me', {
                 headers: { Authorization: `Bearer ${authToken}` },
             });
-            // The session ended while this was in flight, for example when a chat
-            // reply finished after sign-out. Do not bring the old patron back.
-            if (localStorage.getItem('kiosk_token') !== authToken) return;
-            if (res.ok) {
-                const data = await res.json();
+            const data = res.ok ? await res.json() : null;
+            // The session may have ended or changed while this was in flight, for example
+            // when a chat reply finished after sign-out. Do not bring the old patron back.
+            if (localStorage.getItem(TOKEN_KEY) !== authToken) return;
+            if (data) {
                 setUser(data.user);
             } else if (res.status < 500) {
                 // 4xx — server says this token is definitively bad. Tear down.
-                logout();
+                localStorage.removeItem(TOKEN_KEY);
+                localStorage.removeItem(SESSION_STARTED_KEY);
+                clearTab();
             }
             // 5xx — transient server issue; leave auth state alone so the
             // next mount can retry. Don't burn the ActiveSession row.
@@ -171,10 +186,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const acceptSession: AuthContextType['acceptSession'] = (session) => {
+        // First, so no tab judges the new session by the last one's idle time.
+        recordActivity(localStorage);
+        localStorage.setItem(SESSION_STARTED_KEY, String(Date.now()));
+        localStorage.setItem(TOKEN_KEY, session.token);
         setToken(session.token);
         setUser(session.user);
-        localStorage.setItem('kiosk_token', session.token);
-        localStorage.setItem(SESSION_STARTED_KEY, String(Date.now()));
     };
 
     const login = async (username: string, password: string) => {
@@ -214,6 +231,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return (
         <AuthContext.Provider value={{ user, token, acceptSession, login, loginAsGuest, logout, refreshUser, isLoading }}>
             {children}
+            <IdleWarning secondsLeft={secondsLeft} onKeepGoing={handleKeepGoing} />
         </AuthContext.Provider>
     );
 }
