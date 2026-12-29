@@ -115,7 +115,7 @@ The repo intentionally has only three shared React components: `AuthProvider`, `
 - Type sizes default to 0.85–1.0rem; line-height 1.5. No body copy below 0.75rem.
 - Light and dark themes both meet WCAG AA contrast for body text on background.
 - Inputs always have explicit `<label>` tags; the design relies on persistent labels, not placeholder-only inputs.
-- Idle timeout is 10 minutes — long enough that someone reading slowly does not get logged out, short enough that the next patron doesn't see the previous patron's state.
+- Idle timeout is 10 minutes — long enough that someone reading slowly does not get logged out, short enough that the next patron doesn't see the previous patron's state. A dialog asks "Are you still there?" one minute before the end, with one large **Keep going** button. No way of closing it ends the session.
 - All interactive elements are keyboard-reachable (no `tabindex="-1"` shortcuts). Buttons are `<button>`, links are `<a>`.
 
 ## 8. Content tone

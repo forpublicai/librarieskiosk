@@ -78,7 +78,8 @@ heartbeat (1m)  → only sent when client has seen real activity
                   (mousedown/move/keydown/touchstart/scroll)
                   → updates lastActivity
 inactivity 10m  → server: requireActiveSession deletes row, returns 401
-                  client: AuthProvider inactivity timer fires logout()
+                  client: no activity in any tab. Every tab warns at 9m
+                  ("Are you still there?"), then fires logout() at 10m
 explicit logout → /api/auth/logout deletes the row
 ```
 
@@ -207,7 +208,8 @@ Notable fields and invariants:
 - `AuthProvider`:
   - Keeps `user` + `token` in React state, mirrored to `localStorage['kiosk_token']`.
   - On mount: if a token exists, calls `/api/auth/me`; on 401, logs out.
-  - 10-minute inactivity timer (mouse/keyboard/touch/scroll); fires `logout()`.
+  - 10-minute inactivity timer (mouse/keyboard/touch/scroll), run by `hooks/useIdleSession.ts`. Tabs share one last-activity time in `localStorage['kiosk_last_activity']`, so work in one tab keeps the others signed in. `IdleWarning` shows for the last minute; from then on only **Keep going** (or Escape, or a click outside the dialog) resets the clock, and it sends a heartbeat at once. With no answer, `logout()` fires.
+  - When `kiosk_token` is removed or replaced in one tab, the other tabs clear their own copy of the session.
   - 1-minute heartbeat (PATRONs only) — only pings if `hadActivityRef` was set since the last tick. Idle kiosks let their server session lapse naturally.
   - `/api/auth/me` answers for a session that has since ended are ignored, so a late chat reply can't sign the last patron back in.
   - Logout flow: best-effort `/api/auth/cleanup` (guest only) + `/api/auth/logout` + clears local state + `clearAllGuestState()`. Guest logout also clears the current token-scoped guide-tier key so shared guest accounts don't leak guide state.

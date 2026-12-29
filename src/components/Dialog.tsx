@@ -14,6 +14,8 @@ interface DialogProps {
     /** Set false when a stray tap outside would lose what the patron filled in. */
     closeOnBackdrop?: boolean;
     className?: string;
+    /** An urgent message with one answer: read out in full, and no Close icon beside its button. */
+    alert?: boolean;
 }
 
 /**
@@ -21,9 +23,10 @@ interface DialogProps {
  * closes on Escape and gives focus back to the button that opened it.
  * Not in the locked system; it follows the brand book (radius-lg, shadow-lg).
  */
-export default function Dialog({ open, title, onClose, children, actions, closeOnBackdrop = true, className }: DialogProps) {
+export default function Dialog({ open, title, onClose, children, actions, closeOnBackdrop = true, className, alert }: DialogProps) {
     const ref = useRef<HTMLDialogElement>(null);
     const titleId = useId();
+    const bodyId = useId();
 
     useEffect(() => {
         const el = ref.current;
@@ -42,7 +45,9 @@ export default function Dialog({ open, title, onClose, children, actions, closeO
         <dialog
             ref={ref}
             className={cx('lk-dialog', className)}
+            role={alert ? 'alertdialog' : undefined}
             aria-labelledby={titleId}
+            aria-describedby={alert ? bodyId : undefined}
             onCancel={(e) => { e.preventDefault(); onClose(); }}
             onClick={(e) => { if (closeOnBackdrop && e.target === e.currentTarget) onClose(); }}
         >
@@ -50,9 +55,9 @@ export default function Dialog({ open, title, onClose, children, actions, closeO
                 <div className="lk-dialog__inner">
                     <div className="lk-dialog__head">
                         <h2 id={titleId} className="lk-title">{title}</h2>
-                        <IconButton icon="close" label="Close" onClick={onClose} />
+                        {!alert && <IconButton icon="close" label="Close" onClick={onClose} />}
                     </div>
-                    {children}
+                    {alert ? <p id={bodyId}>{children}</p> : children}
                     {actions && <div className="lk-dialog__actions">{actions}</div>}
                 </div>
             )}
