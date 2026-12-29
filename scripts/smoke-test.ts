@@ -189,21 +189,24 @@ async function main() {
         const res = await fetch(`${BASE_URL}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+            body: JSON.stringify({ username: 'admin_pottsboro', password: ADMIN_PASSWORD }),
         });
         if (!res.ok) throw new Error(`Status ${res.status}`);
         const data = await res.json();
         adminToken = data.token;
     });
 
-    // 8. Admin list users
-    await test('Admin: list users', async () => {
-        const res = await fetch(`${BASE_URL}/api/admin/users`, {
+    // 8. Admin lists accounts in their own library only
+    await test('Admin: list accounts', async () => {
+        const res = await fetch(`${BASE_URL}/api/admin/accounts`, {
             headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (!res.ok) throw new Error(`Status ${res.status}`);
         const data = await res.json();
-        if (!Array.isArray(data.users)) throw new Error('No users array');
+        if (!Array.isArray(data.users) || data.users.length === 0) throw new Error('No users returned');
+        if (data.users.some((user: { library: string }) => user.library !== data.library)) {
+            throw new Error('Accounts from another library returned');
+        }
     });
 
     // Summary

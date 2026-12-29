@@ -119,18 +119,60 @@ test('patron can recover from failed login and open account', async ({ page, exp
     await expect(page).toHaveURL('/');
 });
 
-for (const [user, path, title] of [
-    ['admin_pottsboro', '/admin', 'Library admin'],
-    ['superadmin', '/admin/superadmin', 'All libraries'],
-]) {
-    test(title, async ({ page }) => {
-        await unlock(page);
-        await login(page, user);
-        await expect(page).toHaveURL('/dashboard');
-        await visit(page, path, title);
-        await expect(page.getByText('Pottsboro, TX', { exact: false }).first()).toBeVisible();
+test('Library admin', async ({ page }) => {
+    // Sign in as Salem's guest first, to watch that account from outside Pottsboro.
+    expect((await page.request.get('/l/salem_city_ut?access=' + access)).status()).toBe(200);
+    const salem = await (await page.request.post('/api/auth/guest')).json();
+    expect(salem.user).toMatchObject({ username: 'guest_salem_city_ut', library: 'Salem City, UT', credits: 100 });
+
+    await unlock(page);
+    await login(page, 'admin_pottsboro');
+    await expect(page).toHaveURL('/dashboard');
+    await visit(page, '/admin', 'Library admin');
+    await expect(page.getByText('Pottsboro, TX', { exact: true })).toBeVisible();
+
+    const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
+    const headers = { Authorization: 'Bearer ' + token };
+    const accounts = await page.request.get('/api/admin/accounts', { headers });
+    expect(accounts.status()).toBe(200);
+    const libraries = (await accounts.json()).users.map((user: { library: string }) => user.library);
+    expect([...new Set(libraries)]).toEqual(['Pottsboro, TX']);
+
+    // Soft checks, so one run reports every wrong status.
+    const users = await page.request.get('/api/admin/users', { headers });
+    expect.soft(users.status(), 'GET /api/admin/users').toBe(404);
+    const credits = await page.request.patch('/api/admin/credits', {
+        headers, data: { userId: salem.user.id, credits: 0 },
     });
-}
+    expect.soft(credits.status(), 'PATCH /api/admin/credits').toBe(404);
+    const transfer = await page.request.post('/api/admin/credit-pool', {
+        headers, data: { userId: salem.user.id, amount: 10 },
+    });
+    expect.soft(transfer.status(), 'POST /api/admin/credit-pool for Salem').toBe(403);
+    const after = await page.request.get('/api/auth/me', { headers: { Authorization: 'Bearer ' + salem.token } });
+    expect((await after.json()).user.credits, 'Salem guest credits').toBe(100);
+
+    const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'patron', exact: true }) });
+    await expect(row.getByRole('cell', { name: '100', exact: true })).toBeVisible();
+    await expect(page.getByText('1750 of 1750', { exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Give credits' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Give credits to patron' });
+    await dialog.getByLabel('How many credits').fill('25');
+    await dialog.getByRole('button', { name: 'Give credits' }).click();
+    await expect(page.getByText('patron got 25 credits.', { exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await expect(row.getByRole('cell', { name: '125', exact: true })).toBeVisible();
+    await expect(page.getByText('1725 of 1750', { exact: true })).toBeVisible();
+});
+
+test('All libraries', async ({ page }) => {
+    await unlock(page);
+    await login(page, 'superadmin');
+    await expect(page).toHaveURL('/dashboard');
+    await visit(page, '/admin/superadmin', 'All libraries');
+    await expect(page.getByText('Pottsboro, TX', { exact: false }).first()).toBeVisible();
+});
 
 for (const [mode, title] of [
     ['code', 'What would you like to build?'],
