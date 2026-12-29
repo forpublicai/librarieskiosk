@@ -8,6 +8,7 @@ import GuidePanel from '@/components/GuidePanel';
 import CoachmarkTour from '@/components/CoachmarkTour';
 import GenerationWait from '@/components/GenerationWait';
 import HistoryList from '@/components/HistoryList';
+import PrintButton from '@/components/PrintButton';
 import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
@@ -305,6 +306,10 @@ export default function ImagePage() {
                                 />
                                 <div className="lk-media__actions">
                                     <Button variant="quiet" icon="download" onClick={handleDownload}>Download</Button>
+                                    <PrintButton>
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={imageUrl} alt={resultPrompt ? `Image of: ${resultPrompt}` : 'Your image'} className="lk-print__image" />
+                                    </PrintButton>
                                 </div>
                             </div>
                         )}

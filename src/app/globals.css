@@ -385,18 +385,36 @@ textarea.lk-field__control { min-height: 120px; resize: vertical; }
 }
 .lk-msg--assistant .lk-msg__body { max-width: 100%; }
 .lk-msg__body p + p { margin-top: var(--space-4); }
-.lk-msg__body a { color: var(--cobalt); text-decoration: underline; text-underline-offset: 3px; }
 .lk-msg__body strong { font-weight: 700; }
-.lk-msg__body code { font: 400 16px/24px var(--font-mono); background: var(--surface-sunken); padding: 2px 6px; border-radius: var(--radius-sm); }
-.lk-msg__body pre {
-  margin: var(--space-4) 0 0; padding: var(--space-4); overflow-x: auto;
-  font: 400 16px/24px var(--font-mono); background: var(--surface-sunken); border-radius: var(--radius-md);
-}
-.lk-msg__body pre code { background: none; padding: 0; }
-.lk-msg__body img { display: block; max-width: 100%; border-radius: var(--radius-lg); }
 .lk-msg__actions { display: flex; gap: var(--space-1); margin-left: calc(var(--space-3) * -1); }
 .lk-msg__actions .lk-btn { min-height: var(--target-min); color: var(--ink-muted); }
 .lk-msg__time { font: 400 15px/22px var(--font-sans); color: var(--ink-subtle); }
+
+/* ---------- Markdown: an AI reply, on screen and on paper ---------- */
+.lk-md { overflow-wrap: break-word; }
+.lk-md > * + *, .lk-md li > p + *, .lk-md blockquote > * + * { margin-top: var(--space-4); }
+.lk-md :is(h2, h3, h4, h5, h6) { font: 700 20px/30px var(--font-sans); }
+.lk-md :is(h2, h3, h4) { font-size: 22px; line-height: 28px; }
+.lk-md :is(h2, h3) { font-weight: 900; }
+.lk-md > * + :is(h2, h3, h4, h5, h6) { margin-top: var(--space-5); }
+.lk-md > :is(h2, h3, h4, h5, h6) + * { margin-top: var(--space-2); }
+.lk-md :is(ul, ol) { padding-left: var(--space-6); }
+.lk-md li + li, .lk-md li > :is(ul, ol) { margin-top: var(--space-1); }
+.lk-md a { color: var(--cobalt); text-decoration: underline; text-underline-offset: 3px; }
+.lk-md a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.lk-md__address { font-size: 15px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.lk-md code { font: 400 16px/24px var(--font-mono); background: var(--surface-sunken); padding: 2px 6px; border-radius: var(--radius-sm); }
+.lk-md pre {
+  padding: var(--space-4); overflow-x: auto;
+  font: 400 16px/24px var(--font-mono); background: var(--surface-sunken); border-radius: var(--radius-md);
+}
+.lk-md pre code { background: none; padding: 0; }
+.lk-md blockquote { padding-left: var(--space-5); color: var(--ink-muted); }
+.lk-md hr { border: 0; border-top: 1px solid var(--border); }
+.lk-md__table { overflow-x: auto; }
+.lk-md table { border-collapse: collapse; font: 400 18px/28px var(--font-sans); }
+.lk-md :is(th, td) { padding: var(--space-2) var(--space-5) var(--space-2) 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.lk-md th { font-weight: 700; border-bottom-color: var(--border-strong); }
 
 /* ---------- Composer ---------- */
 .lk-composer-wrap { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; }
@@ -937,3 +955,19 @@ body:has(.lk-survey-btn):has(.lk-info, .lk-auth-single)::after {
 .lk-tour__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
 .lk-tour__actions > .lk-btn--quiet { margin-left: calc(var(--space-4) * -1); }
 .lk-tour__nav { display: flex; gap: var(--space-2); margin-left: auto; }
+
+/* ---------- Print: one reply or picture on its own sheet (PrintButton) ---------- */
+.lk-print { display: none; }
+@page { margin: 18mm; }
+@media print {
+  html:has(.lk-print), body:has(> .lk-print) { height: auto; background: #ffffff; color-scheme: light; }
+  body:has(> .lk-print) > :not(.lk-print) { display: none !important; }
+  .lk-print { display: block; font: 400 14pt/1.5 var(--font-sans); color: var(--ink); }
+  .lk-print .lk-md__address { font-size: inherit; }
+  .lk-print .lk-md__table, .lk-print .lk-md pre { overflow: visible; }
+  .lk-print .lk-md pre { white-space: pre-wrap; border: 1px solid var(--border); }
+  .lk-print :is(h2, h3, h4, h5, h6) { break-after: avoid; }
+  .lk-print :is(tr, img) { break-inside: avoid; }
+  .lk-print__image { display: block; max-width: 100%; max-height: 75vh; margin: 0 auto; }
+  .lk-print__note { margin-top: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--ink-muted); }
+}

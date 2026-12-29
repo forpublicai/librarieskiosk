@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { jwtVerify } from 'jose';
-import { access, button, guest, login, test, unlock, visit } from './fixtures';
+import { access, button, login, test, unlock, visit } from './fixtures';
+import { formattedReply, guest, listen, print } from './replies';
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
     for (const path of ['/', '/?access=wrong', '/chat']) {
@@ -182,6 +183,7 @@ for (const [mode, title] of [
         await guest(page);
         await visit(page, '/' + mode, title);
         const editor = page.locator('textarea');
+        const spoken = await listen(page);
         if (mode === 'chat') {
             expected.add('500 /api/chat');
             await editor.fill('Rejected prompt');
@@ -194,6 +196,12 @@ for (const [mode, title] of [
         await editor.fill('Give an example');
         await editor.press('Enter');
         await expect(page.getByText('Answer: café ☕ for Give an example', { exact: true })).toBeVisible();
+        const replies = ['Answer ready', 'Answer ready'];
+        await expect.poll(() => spoken).toEqual(replies);
+        if (mode === 'chat') {
+            await formattedReply(page);
+            await expect.poll(() => spoken).toEqual([...replies, 'Answer ready']);
+        }
     });
 }
 
@@ -211,5 +219,13 @@ for (const [mode, title, prompt, placeholder, tag] of [
         await expect(result).toBeVisible({ timeout: 12000 });
         await expect.poll(() => result.evaluate(element => element instanceof HTMLImageElement
             ? element.naturalWidth : (element as HTMLMediaElement).duration)).toBeGreaterThan(0);
+        if (mode === 'image') {
+            const { text, pages } = await print(page, button(page, 'Print'), async () => {
+                await expect(page.locator('img:visible')).toHaveCount(1);
+                await expect(page.locator('.lk-print img')).toBeVisible();
+            });
+            expect(text).toBe('Made with AI. Check important facts.');
+            expect(pages).toBe(1);
+        }
     });
 }

@@ -42,7 +42,7 @@ src/
     globals.css             Design system (theme variables, components)
   components/               Header, AuthProvider, ThemeToggle (only the truly shared pieces)
   hooks/                    useGenerationProgress
-  lib/                      auth, credits, db, env, library, nanogpt, status, storage, mediaPersistence, mediaUrlCache, imagePipeline, formatMessage, guestSession, security, mediaClient
+  lib/                      auth, credits, db, env, library, nanogpt, status, storage, mediaPersistence, mediaUrlCache, imagePipeline, partialMarkdown, guestSession, security, mediaClient
   middleware.ts             Kiosk access-token gate (cookie + ?access= param)
   generated/                Prisma client output (gitignored conceptually; do not edit)
 prisma/

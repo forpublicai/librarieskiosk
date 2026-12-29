@@ -36,14 +36,51 @@ globalThis.fetch = async (input, init) => {
             if (data.messages.at(-1).content === 'Rejected prompt') {
                 return new Response('Prompt declined', { status: 400 });
             }
+            if (data.messages.at(-1).content === 'Cover letter help') return streamFormattedReply();
             return streamReply(data.messages.at(-1).content);
         default:
             assert.fail('Unexpected NanoGPT path: ' + path);
     }
 };
 
+const event = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n';
+
+// Common AI formatting, hostile markup and enough steps to fill more than one printed page.
+function streamFormattedReply() {
+    const reply = `### How to write a cover letter
+
+Start with **one clear reason** you want the job.
+
+- Read the job post
+- Match your skills
+
+| Day | Task |
+|---|---|
+| Monday | Write a draft |
+
+Search [USAJOBS](https://www.usajobs.gov/search) for openings.
+
+[Bad link](javascript:window.hacked=1) and [bad data](data:text/html,hacked)
+
+<script>window.hacked=1</script><img src=x onerror="window.hacked=1">
+
+${Array.from({ length: 40 }, (_, i) => `${i + 1}. Step ${i + 1}`).join('\n')}
+
+Sign your name last.`;
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+        async start(controller) {
+            for (const [piece] of reply.matchAll(/[^]{1,12}/g)) {
+                controller.enqueue(encoder.encode(event(piece)));
+                await delay(5);
+            }
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+        },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+}
+
 function streamReply(prompt) {
-    const event = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n';
     const middle = event('café ☕');
     const split = middle.indexOf('fé');
     const encoder = new TextEncoder();
