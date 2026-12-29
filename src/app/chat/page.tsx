@@ -13,6 +13,7 @@ import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
 import Composer from '@/components/ui/Composer';
+import { CHAT_STARTERS, type ChatStarter } from '@/lib/chatStarters';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 
@@ -29,11 +30,6 @@ interface ConversationSummary {
 
 const GUEST_KEY = 'chat';
 
-const CHAT_CHIPS = [
-    'What can you help me with?',
-    'Write me a short poem about nature',
-];
-
 interface GuestChatState {
     messages: Message[];
     activeConvId: string | null;
@@ -44,6 +40,8 @@ export default function ChatPage() {
     const router = useRouter();
     const [messages, setMessages] = useState<Message[]>([]);
     const [input, setInput] = useState('');
+    // The task the patron picked, until they send it or empty the box.
+    const [starter, setStarter] = useState<ChatStarter | null>(null);
     const [isStreaming, setIsStreaming] = useState(false);
     const [conversations, setConversations] = useState<ConversationSummary[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -142,6 +140,17 @@ export default function ChatPage() {
         if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
         saveTimeoutRef.current = setTimeout(() => saveConversation(msgs, convId), 500);
     }, [saveConversation]);
+
+    const changeInput = (value: string) => {
+        setInput(value);
+        if (!value) setStarter(null);
+    };
+
+    const pickStarter = (picked: ChatStarter) => {
+        setInput(picked.prompt);
+        setStarter(picked);
+        document.getElementById('lk-composer')?.focus();
+    };
 
     const handleNewChat = () => {
         setMessages([]);
@@ -379,15 +388,15 @@ export default function ChatPage() {
                 <div className="lk-dock" data-tour="chat-input">
                     <div className="lk-dock__inner">
                         {messages.length === 0 && !input && (
-                            <div className="lk-chips" aria-label="Example questions">
-                                {CHAT_CHIPS.map(p => (
-                                    <Chip key={p} onClick={() => { setInput(p); document.getElementById('lk-composer')?.focus(); }}>{p}</Chip>
+                            <div className="lk-chips" role="group" aria-label="Example questions">
+                                {CHAT_STARTERS.map(s => (
+                                    <Chip key={s.label} onClick={() => pickStarter(s)}>{s.label}</Chip>
                                 ))}
                             </div>
                         )}
                         <Composer
                             value={input}
-                            onChange={setInput}
+                            onChange={changeInput}
                             onSend={sendMessage}
                             busy={isStreaming}
                             onStop={() => abortRef.current?.abort()}
@@ -395,6 +404,11 @@ export default function ChatPage() {
                             hint={`Using ${modelConfig.chat.label}. Press Enter to send. Shift + Enter for a new line.`}
                             autoFocus
                         />
+                        <div role="status">
+                            {messages.length === 0 && starter && (
+                                <p className="lk-composer__hint">Change the words in [brackets] to fit you. {starter.caution}</p>
+                            )}
+                        </div>
                     </div>
                 </div>
             </ToolLayout>

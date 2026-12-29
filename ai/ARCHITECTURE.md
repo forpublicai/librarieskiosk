@@ -149,6 +149,7 @@ Notable fields and invariants:
 - **MediaSession.resultUrl** is legacy; new rows store nothing here. R2 lookups go via `objectKey + getMediaReadUrl`.
 - **Conversation.messages** is `Json` containing `[{role, content}, ...]`. Stored verbatim; chat code never replays them as a structured array on the server.
 - **ActiveSession.jti** is unique and matches the `jti` claim in the patron's JWT. Heartbeat / requireActiveSession look up by `jti`.
+- **LibraryResources** holds one library's Resources page: a notice and up to six links. `PUT /api/resources` takes the library from the admin's `User` row and refuses any other. `lib/libraryResources.ts` allows only `http` and `https` addresses, both on save and on read. `GET` needs no account: it uses the signed-in account's library, or else the `kiosk_library` cookie. The page draws QR codes in the browser, so no address leaves the kiosk.
 - **GuideExchange.jti** is the durable per-auth-session counter for live Learning Guide questions. It covers patrons and guests, increments through an atomic guarded `updateMany`, and is lazily pruned after 24h.
 - **SurveyResponse** holds one anonymous patron survey: the answers, the library name, the trigger (`button` or `exit`), a coarse visit-length bucket and the time cut to the hour. It has no user, session or IP column, and the id is random. Do not add finer times or visit details: together with the library name they could point to one visit at a small library. See §7.1.
 

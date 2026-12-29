@@ -57,6 +57,15 @@ model Library {
   poolResetAt           DateTime @default(now())
   maxConcurrentSessions Int      @default(1)
   createdAt             DateTime @default(now())
+  resources             LibraryResources?
+}
+
+// What a library shows on its Resources page. No row means it has not set one up.
+model LibraryResources {
+  libraryId String  @id
+  library   Library @relation(fields: [libraryId], references: [id], onDelete: Cascade)
+  notice    String  @default("")
+  links     Json    @default("[]") // [{title,description,url}]
 }
 
 model ActiveSession {

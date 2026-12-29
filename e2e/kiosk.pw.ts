@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { editResources, startFromTask } from './resources';
 import { jwtVerify } from 'jose';
 import { access, button, login, test, unlock, visit } from './fixtures';
 import { formattedReply, guest, listen, print } from './replies';
@@ -36,6 +37,7 @@ test('help pages', async ({ page }) => {
     await unlock(page);
     await visit(page, '/getting-started', 'Welcome to the Public AI kiosk');
     await visit(page, '/faqs', 'Questions and answers');
+    await editResources(page);
 });
 
 async function register(page: Page, library: string, username: string) {
@@ -182,6 +184,7 @@ for (const [mode, title] of [
     test(mode + ' preserves split SSE lines', async ({ page, expected }) => {
         await guest(page);
         await visit(page, '/' + mode, title);
+        if (mode === 'chat') await startFromTask(page);
         const editor = page.locator('textarea');
         const spoken = await listen(page);
         if (mode === 'chat') {

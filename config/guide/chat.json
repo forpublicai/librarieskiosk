@@ -7,6 +7,7 @@
   "useCases": [
     {
       "id": "resume",
+      "starter": "Write a resume",
       "label": "Write or improve a resume, cover letter, or job application",
       "gettingStarted": {
         "intro": "Start by describing your situation and the job you're applying for. Here's an example to get you started:",
@@ -24,6 +25,7 @@
     },
     {
       "id": "email",
+      "starter": "Write an email or letter",
       "label": "Draft a professional email or letter",
       "gettingStarted": {
         "intro": "Describe who you're writing to and why. Here's an example to get you started:",
@@ -96,6 +98,7 @@
     },
     {
       "id": "document",
+      "starter": "Understand a document",
       "label": "Get help understanding a complex document (lease, medical form, benefits letter)",
       "gettingStarted": {
         "intro": "Paste or type the part of the document you don't understand, and ask the tool to explain it. Here's an example to get you started:",

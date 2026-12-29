@@ -33,6 +33,7 @@ src/
       conversations/        Persisted chat/code threads
       media-sessions/       Persisted images/music/video
       credit-requests/      Patron asks admin for credits
+      resources/            Library notice and links (public read, library-admin write)
       account/usage|delete  Patron self-service
       admin/                Library-admin endpoints
         superadmin/overview Cross-library super-admin endpoints
@@ -46,7 +47,7 @@ src/
   middleware.ts             Kiosk access-token gate (cookie + ?access= param)
   generated/                Prisma client output (gitignored conceptually; do not edit)
 prisma/
-  schema.prisma             User, Library, ActiveSession, Conversation, UsageLog, MediaSession, CreditRequest
+  schema.prisma             User, Library, LibraryResources, ActiveSession, Conversation, UsageLog, MediaSession, CreditRequest
   migrations/               Standard prisma migrations
   scripts/                  One-off ops scripts (e.g. move-to-public-ai)
   seed.ts                   Idempotent seed for libraries, admins, patron, guests
