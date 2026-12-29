@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
+import { useSurvey } from '@/components/SurveyProvider';
 import AppHeader from '@/components/ui/AppHeader';
 import type { ToolName } from '@/components/ui/ToolShape';
 import { useTheme } from '@/hooks/useTheme';
@@ -17,7 +18,8 @@ interface HeaderProps {
 
 /** The signed-in app header, wired to auth, routing and the theme. */
 export default function Header({ title, tool, showBack = true, actions }: HeaderProps) {
-    const { user, logout } = useAuth();
+    const { user } = useAuth();
+    const { endSession } = useSurvey();
     const { theme, toggleTheme } = useTheme();
     const router = useRouter();
 
@@ -41,7 +43,7 @@ export default function Header({ title, tool, showBack = true, actions }: Header
             onAccount={isGuest ? undefined : () => router.push('/account')}
             onToggleTheme={toggleTheme}
             theme={theme}
-            onSignOut={logout}
+            onSignOut={endSession}
             signOutLabel={isGuest ? 'End session' : 'Sign out'}
         >
             {actions}

@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useRouter } from 'next/navigation';
 import { clearAllGuestState } from '@/lib/guestSession';
 import { guideTierKey, LEGACY_GUIDE_TIER_KEY } from '@/lib/guideConstants';
+import { SESSION_STARTED_KEY } from '@/lib/survey';
 
 interface User {
     id: string;
@@ -76,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setToken(null);
         localStorage.removeItem('kiosk_token');
+        localStorage.removeItem(SESSION_STARTED_KEY);
         localStorage.removeItem(LEGACY_GUIDE_TIER_KEY);
         if (user?.role === 'GUEST') {
             localStorage.removeItem(guideTierKey(user, token));
@@ -148,6 +150,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const res = await fetch('/api/auth/me', {
                 headers: { Authorization: `Bearer ${authToken}` },
             });
+            // The session ended while this was in flight, for example when a chat
+            // reply finished after sign-out. Do not bring the old patron back.
+            if (localStorage.getItem('kiosk_token') !== authToken) return;
             if (res.ok) {
                 const data = await res.json();
                 setUser(data.user);
@@ -169,6 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setToken(session.token);
         setUser(session.user);
         localStorage.setItem('kiosk_token', session.token);
+        localStorage.setItem(SESSION_STARTED_KEY, String(Date.now()));
     };
 
     const login = async (username: string, password: string) => {
