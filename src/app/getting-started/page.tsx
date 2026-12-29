@@ -71,8 +71,9 @@ export default function GettingStartedPage() {
                             <div className="lk-row__text">
                                 <p className="lk-row__title">Guest session</p>
                                 <p className="lk-row__body">
-                                    No sign-up needed. Choose Continue as guest on the sign-in screen. You get
-                                    {' '}<strong>100 credits</strong> to try every tool, but nothing is saved when you leave.
+                                    No sign-up needed. Choose Continue as guest on the sign-in screen. All guests at
+                                    this library share <strong>100 credits</strong> a week, so they can run out before
+                                    Monday. Chat is always free. Nothing is saved when you leave.
                                 </p>
                             </div>
                         </li>
@@ -99,7 +100,7 @@ export default function GettingStartedPage() {
                     <div className="lk-stats">
                         <div className="lk-stat">
                             <span className="lk-stat__value">100</span>
-                            <span className="lk-stat__label">Credits each week</span>
+                            <span className="lk-stat__label">Credits each week with your own account</span>
                         </div>
                         <div className="lk-stat">
                             <span className="lk-stat__value">Monday</span>

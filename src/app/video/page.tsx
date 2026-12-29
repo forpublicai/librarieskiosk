@@ -17,6 +17,7 @@ import Notice from '@/components/ui/Notice';
 import { calculateCredits, formatCredits } from '@/lib/creditCosts';
 import { refreshMediaUrl, downloadMedia } from '@/lib/mediaClient';
 import { useGenerationProgress } from '@/hooks/useGenerationProgress';
+import type { GuestLimit } from '@/lib/guestLimits';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 
@@ -50,8 +51,19 @@ const VIDEO_CHIPS = [
 
 const VIDEO_LENGTHS = [6, 10];
 
+const POLL_MS = 5000;
+// A clip takes minutes, so a few dropped status checks should not lose it.
+const MAX_FAILED_CHECKS = 5;
+
+interface PendingRun {
+    id: string;
+    prompt: string;
+}
+
 interface GuestVideoState {
     videoUrl: string | null;
+    /** A clip still being made, so leaving the page does not lose it. */
+    pendingRun: PendingRun | null;
     sessions: SessionItem[];
 }
 
@@ -65,14 +77,15 @@ export default function VideoPage() {
     const [loading, setLoading] = useState(false);
     const [status, setStatus] = useState<string>('');
     const [error, setError] = useState('');
+    const [guestLimit, setGuestLimit] = useState<GuestLimit | null>(null);
     const [sessions, setSessions] = useState<SessionItem[]>([]);
     const [guideOpen, setGuideOpen] = useState(false);
     // The prompt behind the clip on screen, shown as the patron's bubble.
     const [resultPrompt, setResultPrompt] = useState<string | null>(null);
-    const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
+    const failedChecksRef = useRef(0);
     const isGuest = user?.role === 'GUEST';
     const hydratedRef = useRef(false);
-    const lastPromptRef = useRef<string>('');
     const progress = useGenerationProgress({
         active: loading,
         messages: VIDEO_PROGRESS_MESSAGES,
@@ -87,10 +100,14 @@ export default function VideoPage() {
 
     useEffect(() => {
         if (token && !isGuest) loadSessions();
-        return () => {
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        };
     }, [token, isGuest]);
+
+    useEffect(() => {
+        if (!pendingRun || !token) return;
+        failedChecksRef.current = 0;
+        const interval = setInterval(() => pollStatus(pendingRun), POLL_MS);
+        return () => clearInterval(interval);
+    }, [pendingRun, token]);
 
     useEffect(() => {
         if (!user || hydratedRef.current) return;
@@ -100,14 +117,19 @@ export default function VideoPage() {
             if (saved) {
                 if (saved.videoUrl) setVideoUrl(saved.videoUrl);
                 if (saved.sessions?.length) setSessions(saved.sessions);
+                if (saved.pendingRun) {
+                    setPendingRun(saved.pendingRun);
+                    setResultPrompt(saved.pendingRun.prompt);
+                    setLoading(true);
+                }
             }
         }
     }, [user]);
 
     useEffect(() => {
         if (!isGuest || !hydratedRef.current) return;
-        saveGuestState<GuestVideoState>(GUEST_KEY, { videoUrl, sessions });
-    }, [isGuest, videoUrl, sessions]);
+        saveGuestState<GuestVideoState>(GUEST_KEY, { videoUrl, sessions, pendingRun });
+    }, [isGuest, videoUrl, sessions, pendingRun]);
 
     const loadSessions = async () => {
         try {
@@ -153,6 +175,7 @@ export default function VideoPage() {
         setCurrentSessionId(s.id);
         setResultPrompt(s.prompt);
         setError('');
+        setGuestLimit(null);
         if (s.url) { setVideoUrl(s.url); return; }
         setVideoUrl(null);
         if (!token) return;
@@ -164,12 +187,17 @@ export default function VideoPage() {
         }
     };
 
-    const pollStatus = async (id: string) => {
+    const pollStatus = async ({ id, prompt: runPrompt }: PendingRun) => {
         try {
             const res = await fetch(`/api/video/status?runId=${encodeURIComponent(id)}`, {
                 headers: { Authorization: `Bearer ${token}` },
-            });
-            if (!res.ok) throw new Error('Failed to check status');
+            }).catch(() => null);
+            if (!res?.ok) {
+                failedChecksRef.current += 1;
+                if (failedChecksRef.current < MAX_FAILED_CHECKS) return;
+                throw new Error('Failed to check status');
+            }
+            failedChecksRef.current = 0;
             const data = await res.json();
             const normalizedStatus = String(data.status || '').toUpperCase();
             if (normalizedStatus === 'COMPLETED' && data.videoUrl) {
@@ -178,11 +206,11 @@ export default function VideoPage() {
                 if (data.mediaSessionId) setCurrentSessionId(data.mediaSessionId);
                 setLoading(false);
                 setStatus('');
-                if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+                setPendingRun(null);
                 if (isGuest) {
                     const item: SessionItem = {
                         id: `guest_${Date.now()}`,
-                        prompt: lastPromptRef.current || '',
+                        prompt: runPrompt,
                         url: data.videoUrl,
                         createdAt: new Date().toISOString(),
                     };
@@ -199,7 +227,7 @@ export default function VideoPage() {
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Polling failed');
             setLoading(false);
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+            setPendingRun(null);
         }
     };
 
@@ -207,11 +235,11 @@ export default function VideoPage() {
         if (!text.trim() || loading) return;
         setLoading(true);
         setError('');
+        setGuestLimit(null);
         setVideoUrl(null);
         setCurrentSessionId(null);
         setResultPrompt(text.trim());
         setStatus('Sending your request…');
-        lastPromptRef.current = text.trim();
         try {
             const res = await fetch('/api/video', {
                 method: 'POST',
@@ -223,6 +251,16 @@ export default function VideoPage() {
             });
             if (!res.ok) {
                 const data = await res.json();
+                if (data.guestLimit) {
+                    // Nothing was made, so keep any earlier clip on screen.
+                    setVideoUrl(videoUrl);
+                    setCurrentSessionId(currentSessionId);
+                    if (videoUrl) setResultPrompt(resultPrompt);
+                    setGuestLimit(data.guestLimit);
+                    setLoading(false);
+                    await refreshUser();
+                    return;
+                }
                 throw new Error(data.error || 'Video generation failed');
             }
             const data = await res.json();
@@ -230,7 +268,7 @@ export default function VideoPage() {
             if (data.mediaSessionId) setCurrentSessionId(data.mediaSessionId);
             if (generationId) {
                 setStatus('Your clip is in the queue.');
-                pollIntervalRef.current = setInterval(() => pollStatus(generationId), 5000);
+                setPendingRun({ id: generationId, prompt: text.trim() });
             } else {
                 throw new Error('No generation ID returned');
             }
@@ -282,13 +320,13 @@ export default function VideoPage() {
             >
                 <div className="lk-thread" data-tour="video-result">
                     <div className="lk-thread__inner">
-                        {!loading && !videoUrl && !error && (
+                        {!loading && !videoUrl && !error && !guestLimit && (
                             <div className="lk-empty">
                                 <h1 className="lk-display">What should happen in your clip?</h1>
                                 <p>Describe a scene and how things move. A clip takes 1 to 4 minutes to make.</p>
                             </div>
                         )}
-                        {resultPrompt && (loading || videoUrl || error) && (
+                        {resultPrompt && (loading || videoUrl || error || guestLimit) && (
                             <ChatMessage role="user">{resultPrompt}</ChatMessage>
                         )}
                         {loading && (
@@ -299,6 +337,7 @@ export default function VideoPage() {
                                 detail={status || undefined}
                             />
                         )}
+                        {guestLimit && <Notice title={guestLimit.title}>{guestLimit.message}</Notice>}
                         {error && (
                             <Notice tone="danger" title="The video could not be made">
                                 {error} Please try again, or change your description.

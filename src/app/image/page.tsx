@@ -18,6 +18,7 @@ import Notice from '@/components/ui/Notice';
 import { formatModeCost } from '@/lib/creditCosts';
 import { refreshMediaUrl, downloadMedia } from '@/lib/mediaClient';
 import { useGenerationProgress } from '@/hooks/useGenerationProgress';
+import type { GuestLimit } from '@/lib/guestLimits';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 
@@ -62,6 +63,7 @@ export default function ImagePage() {
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [guestLimit, setGuestLimit] = useState<GuestLimit | null>(null);
     const [sessions, setSessions] = useState<SessionItem[]>([]);
     const [guideOpen, setGuideOpen] = useState(false);
     // The prompt behind the picture on screen, shown as the patron's bubble.
@@ -159,6 +161,7 @@ export default function ImagePage() {
         setCurrentSessionId(s.id);
         setResultPrompt(s.prompt);
         setError('');
+        setGuestLimit(null);
         if (s.url) { setImageUrl(s.url); return; }
         if (s.hasObject && token) {
             const fresh = await refreshMediaUrl(s.id, token);
@@ -171,6 +174,7 @@ export default function ImagePage() {
 
         setLoading(true);
         setError('');
+        setGuestLimit(null);
         setImageUrl(null);
         setCurrentSessionId(null);
         setResultPrompt(text.trim());
@@ -187,6 +191,11 @@ export default function ImagePage() {
 
             if (!res.ok) {
                 const data = await res.json();
+                if (data.guestLimit) {
+                    setGuestLimit(data.guestLimit);
+                    await refreshUser();
+                    return;
+                }
                 throw new Error(data.error || 'Image generation failed');
             }
 
@@ -278,18 +287,19 @@ export default function ImagePage() {
             >
                 <div className="lk-thread" data-tour="image-result">
                     <div className="lk-thread__inner">
-                        {!loading && !imageUrl && !error && (
+                        {!loading && !imageUrl && !error && !guestLimit && (
                             <div className="lk-empty">
                                 <h1 className="lk-display">What should the picture show?</h1>
                                 <p>Describe a picture. The AI draws it.</p>
                             </div>
                         )}
-                        {resultPrompt && (loading || imageUrl || error) && (
+                        {resultPrompt && (loading || imageUrl || error || guestLimit) && (
                             <ChatMessage role="user">{resultPrompt}</ChatMessage>
                         )}
                         {loading && (
                             <GenerationWait message={progress.message} elapsedSec={progress.elapsedSec} typical="10 to 30 seconds" />
                         )}
+                        {guestLimit && <Notice title={guestLimit.title}>{guestLimit.message}</Notice>}
                         {error && (
                             <Notice tone="danger" title="The image could not be made">
                                 {error} Please try again, or change your description.

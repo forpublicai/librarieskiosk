@@ -5,6 +5,7 @@ import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { submitVideoGeneration, getNanogptKey } from '@/lib/nanogpt';
 import {
     deductCredits,
+    getGuestLimit,
     refundCredits,
     logUsage,
     calculateCredits,
@@ -43,7 +44,8 @@ export async function POST(request: NextRequest) {
         await deductCredits(authResult.user.userId, creditCost);
     } catch (error) {
         if (error instanceof InsufficientCreditsError) {
-            return NextResponse.json({ error: 'Insufficient credits', required: creditCost }, { status: 402 });
+            const guestLimit = await getGuestLimit(authResult.user, creditCost);
+            return NextResponse.json({ error: 'Insufficient credits', required: creditCost, guestLimit }, { status: 402 });
         }
         throw error;
     }

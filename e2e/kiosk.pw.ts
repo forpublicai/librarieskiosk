@@ -36,6 +36,7 @@ test('gate rejects missing, wrong, forged and tampered credentials', async ({ pa
 test('help pages', async ({ page }) => {
     await unlock(page);
     await visit(page, '/getting-started', 'Welcome to the Public AI kiosk');
+    await expect(page.getByText(/All guests at this library share 100 credits a week/)).toBeVisible();
     await visit(page, '/faqs', 'Questions and answers');
     await editResources(page);
 });
@@ -169,6 +170,49 @@ test('Library admin', async ({ page }) => {
     await expect(page.getByText('1725 of 1750', { exact: true })).toBeVisible();
 });
 
+const guestRow = (page: Page) => page.getByRole('row')
+    .filter({ has: page.getByRole('rowheader', { name: 'Guests at this library', exact: true }) });
+
+async function openLibraryAdmin(page: Page) {
+    await unlock(page);
+    await login(page, 'admin_pottsboro');
+    await expect(page).toHaveURL('/dashboard');
+    await visit(page, '/admin', 'Library admin');
+    await expect(page.getByText('Pottsboro, TX', { exact: true })).toBeVisible();
+}
+
+test('Library admin confirms before pausing guest use', async ({ page }) => {
+    await openLibraryAdmin(page);
+    const { token } = await (await page.request.post('/api/auth/guest')).json();
+    const guestChat = async () => (await page.request.post('/api/chat', {
+        headers: { Authorization: 'Bearer ' + token },
+        data: { messages: [{ role: 'user', content: 'Hello' }] },
+    })).status();
+    const row = guestRow(page);
+    const dialog = page.getByRole('dialog', { name: 'Pause guest use?' });
+    await expect(page.getByText('guest_pottsboro_tx')).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Suspend' })).toHaveCount(0);
+
+    await row.getByRole('button', { name: 'Pause guest use' }).click();
+    await expect(dialog).toContainText('Every guest at this library will be stopped right away');
+    expect(await guestChat(), 'guest chat before confirming').toBe(200);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await expect(row.getByText('Approved', { exact: true })).toBeVisible();
+    expect(await guestChat(), 'guest chat after canceling').toBe(200);
+
+    await row.getByRole('button', { name: 'Pause guest use' }).click();
+    await dialog.getByRole('button', { name: 'Pause guest use' }).click();
+    await expect(page.getByText('Guest use is paused.', { exact: true })).toBeVisible();
+    await expect(row.getByText('Paused', { exact: true })).toBeVisible();
+    expect(await guestChat(), 'guest chat while paused').toBe(403);
+
+    await row.getByRole('button', { name: 'Resume guest use' }).click();
+    await expect(row.getByText('Approved', { exact: true })).toBeVisible();
+    expect(await guestChat(), 'guest chat after resuming').toBe(200);
+});
+
 test('All libraries', async ({ page }) => {
     await unlock(page);
     await login(page, 'superadmin');
@@ -208,27 +252,124 @@ for (const [mode, title] of [
     });
 }
 
-for (const [mode, title, prompt, placeholder, tag] of [
-    ['image', 'What should the picture show?', 'A blue lake', 'A calm lake', 'img'],
-    ['music', 'What should your song sound like?', 'Piano melody', '90s hip hop', 'audio'],
-    ['video', 'What should happen in your clip?', 'Blue sky', 'A drone shot', 'video'],
-]) {
-    test('guest generates ' + mode, async ({ page }) => {
-        await guest(page);
-        await visit(page, '/' + mode, title);
-        await page.getByPlaceholder(placeholder).fill(prompt);
-        await button(page, 'Make ' + mode).click();
-        const result = tag === 'img' ? page.getByAltText('Image of: ' + prompt) : page.locator(tag);
-        await expect(result).toBeVisible({ timeout: 12000 });
-        await expect.poll(() => result.evaluate(element => element instanceof HTMLImageElement
-            ? element.naturalWidth : (element as HTMLMediaElement).duration)).toBeGreaterThan(0);
-        if (mode === 'image') {
-            const { text, pages } = await print(page, button(page, 'Print'), async () => {
-                await expect(page.locator('img:visible')).toHaveCount(1);
-                await expect(page.locator('.lk-print img')).toBeVisible();
-            });
-            expect(text).toBe('Made with AI. Check important facts.');
-            expect(pages).toBe(1);
-        }
-    });
+const TOOLS = {
+    image: ['What should the picture show?', 'A calm lake', 'A blue lake'],
+    music: ['What should your song sound like?', '90s hip hop', 'Piano melody'],
+    video: ['What should happen in your clip?', 'A drone shot', 'Blue sky'],
+    code: ['What would you like to build?', 'Write a Python function', 'Explain loops'],
+};
+type Tool = keyof typeof TOOLS;
+
+async function make(page: Page, tool: Tool, prompt = TOOLS[tool][2]) {
+    await page.getByPlaceholder(TOOLS[tool][1]).fill(prompt);
+    await button(page, tool === 'code' ? 'Send message' : 'Make ' + tool).click();
 }
+
+async function expectMedia(page: Page, tool: Tool) {
+    const result = tool === 'image' ? page.getByAltText('Image of: A blue lake')
+        : page.locator(tool === 'music' ? 'audio' : 'video');
+    await expect(result).toBeVisible({ timeout: 12000 });
+    await expect.poll(() => result.evaluate(element => element instanceof HTMLImageElement
+        ? element.naturalWidth : (element as HTMLMediaElement).duration)).toBeGreaterThan(0);
+}
+
+async function guestApi(page: Page) {
+    const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
+    const headers = { Authorization: 'Bearer ' + token };
+    return {
+        credits: async () => (await (await page.request.get('/api/auth/me', { headers })).json()).user.credits as number,
+        post: async (path: string, data: object) =>
+            expect((await page.request.post(path, { headers, data })).status(), 'POST ' + path).toBe(200),
+    };
+}
+
+test('guest generates music', async ({ page }) => {
+    await guest(page);
+    await visit(page, '/music', TOOLS.music[0]);
+    await make(page, 'music');
+    await expectMedia(page, 'music');
+});
+
+test('guest generates video', async ({ page }) => {
+    test.setTimeout(45_000);
+    await guest(page);
+    await visit(page, '/video', TOOLS.video[0]);
+
+    // A clip that the provider refuses does not block the next one.
+    await make(page, 'video', 'Refused sky');
+    await expect(page.getByText(/Clip refused\./)).toBeVisible({ timeout: 12000 });
+
+    // Leaving while the clip is being made does not lose it.
+    await make(page, 'video');
+    await expect(page.getByText('Your clip is in the queue.')).toBeVisible();
+    await visit(page, '/chat', 'What would you like to ask?');
+    await page.goto('/video');
+    await expectMedia(page, 'video');
+
+    const { credits } = await guestApi(page);
+    const before = await credits();
+    await make(page, 'video');
+    await expectMedia(page, 'video');
+    expect(await credits(), 'credits after a second video in the same visit').toBe(before - 15);
+
+    // The next guest does not see this visit's clips.
+    await button(page, 'End session').click();
+    await expect(page).toHaveURL('/');
+    await guest(page);
+    await visit(page, '/video', TOOLS.video[0]);
+    await expect(page.locator('video')).toHaveCount(0);
+});
+
+test('guest generates image, runs out of credits and gets more from a librarian', async ({ page, browser, expected }) => {
+    test.setTimeout(45_000);
+    await guest(page);
+    await visit(page, '/image', TOOLS.image[0]);
+    await make(page, 'image');
+    await expectMedia(page, 'image');
+    const { text, pages } = await print(page, button(page, 'Print'), async () => {
+        await expect(page.locator('img:visible')).toHaveCount(1);
+        await expect(page.locator('.lk-print img')).toBeVisible();
+    });
+    expect(text).toBe('Made with AI. Check important facts.');
+    expect(pages).toBe(1);
+
+    await visit(page, '/video', TOOLS.video[0]);
+    await make(page, 'video');
+    await expectMedia(page, 'video');
+
+    // Spend the rest of the library's guest credits through the same paid routes.
+    const { credits, post } = await guestApi(page);
+    const songs = Math.floor(await credits() / 5);
+    if (songs) await post('/api/music', { prompt: 'Piano melody', duration: songs * 10 });
+    while (await credits()) await post('/api/image', { prompt: 'A blue lake' });
+
+    const message = "This library's guest credits are used up until Monday. Chat is still free. A librarian can add more.";
+    for (const tool of ['code', 'music', 'video', 'image'] as const) {
+        await page.goto('/' + tool);
+        expected.add('402 /api/' + tool);
+        await make(page, tool);
+        await expect(page.getByText(message, { exact: true })).toBeVisible();
+        await expect(page.getByText(/try again/)).toHaveCount(0);
+        if (tool === 'video') await expectMedia(page, 'video');
+    }
+    await visit(page, '/chat', 'What would you like to ask?');
+    await page.locator('textarea').fill('Reading list');
+    await button(page, 'Send message').click();
+    await expect(page.getByText('Answer: café ☕ for Reading list', { exact: true })).toBeVisible();
+
+    const librarian = await (await browser.newContext()).newPage();
+    await openLibraryAdmin(librarian);
+    const row = guestRow(librarian);
+    await expect(row.getByRole('cell').nth(1)).toHaveText('0');
+    await row.getByRole('button', { name: 'Give credits' }).click();
+    const dialog = librarian.getByRole('dialog', { name: 'Give credits to Guests at this library' });
+    await dialog.getByLabel('How many credits').fill('10');
+    await dialog.getByRole('button', { name: 'Give credits' }).click();
+    await expect(librarian.getByText('Guests at this library got 10 credits.', { exact: true })).toBeVisible();
+    await librarian.context().close();
+
+    await page.goto('/image');
+    await make(page, 'image');
+    await expectMedia(page, 'image');
+    expect(await credits()).toBe(9);
+});

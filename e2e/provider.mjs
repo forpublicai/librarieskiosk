@@ -10,8 +10,8 @@ globalThis.fetch = async (input, init) => {
 
     const request = new Request(input, init);
     const path = url.pathname + url.search;
-    const video = path === '/api/generate-video' || path === '/api/video/status?requestId=clip';
-    const status = path === '/api/video/status?requestId=clip';
+    const status = path === '/api/video/status?requestId=clip' || path === '/api/video/status?requestId=refused';
+    const video = status || path === '/api/generate-video';
     assert.equal(request.method, status ? 'GET' : 'POST');
     assert.equal(request.headers.get(video ? 'x-api-key' : 'authorization'),
         video ? 'local-branch' : 'Bearer local-branch');
@@ -26,8 +26,10 @@ globalThis.fetch = async (input, init) => {
             assert.match(data.input, /Piano melody/);
             return new Response(readFileSync('e2e/tone.ogg'), { headers: { 'content-type': 'audio/ogg' } });
         case '/api/generate-video':
-            assert.equal(data.prompt, 'Blue sky');
-            return Response.json({ runId: 'clip', status: 'QUEUED' });
+            assert.match(data.prompt, /^(Blue|Refused) sky$/);
+            return Response.json({ runId: data.prompt === 'Blue sky' ? 'clip' : 'refused', status: 'QUEUED' });
+        case '/api/video/status?requestId=refused':
+            return Response.json({ status: 'FAILED', error: 'Clip refused.' });
         case '/api/video/status?requestId=clip':
             return Response.json({ status: 'COMPLETED', videoUrl: 'data:video/webm;base64,' + readFileSync('e2e/blue.webm', 'base64') });
         case '/api/v1/chat/completions':

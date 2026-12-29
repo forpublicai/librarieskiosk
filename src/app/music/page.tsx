@@ -18,6 +18,7 @@ import TextField from '@/components/ui/TextField';
 import { calculateCredits, formatCredits } from '@/lib/creditCosts';
 import { refreshMediaUrl, downloadMedia } from '@/lib/mediaClient';
 import { useGenerationProgress } from '@/hooks/useGenerationProgress';
+import type { GuestLimit } from '@/lib/guestLimits';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 
@@ -71,6 +72,7 @@ export default function MusicPage() {
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [guestLimit, setGuestLimit] = useState<GuestLimit | null>(null);
     const [sessions, setSessions] = useState<SessionItem[]>([]);
     const [guideOpen, setGuideOpen] = useState(false);
     const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -161,6 +163,7 @@ export default function MusicPage() {
         setCurrentSessionId(s.id);
         setResultPrompt(s.prompt);
         setError('');
+        setGuestLimit(null);
         if (s.url) { setAudioUrl(s.url); return; }
         if (s.hasObject && token) {
             const fresh = await refreshMediaUrl(s.id, token);
@@ -173,6 +176,7 @@ export default function MusicPage() {
 
         setLoading(true);
         setError('');
+        setGuestLimit(null);
         setAudioUrl(null);
         setCurrentSessionId(null);
         setResultPrompt(text.trim());
@@ -193,6 +197,11 @@ export default function MusicPage() {
 
             if (!res.ok) {
                 const data = await res.json();
+                if (data.guestLimit) {
+                    setGuestLimit(data.guestLimit);
+                    await refreshUser();
+                    return;
+                }
                 throw new Error(data.error || 'Music generation failed');
             }
 
@@ -268,18 +277,19 @@ export default function MusicPage() {
             >
                 <div className="lk-thread" data-tour="music-result">
                     <div className="lk-thread__inner">
-                        {!loading && !audioUrl && !error && (
+                        {!loading && !audioUrl && !error && !guestLimit && (
                             <div className="lk-empty">
                                 <h1 className="lk-display">What should your song sound like?</h1>
                                 <p>Describe a style and a mood. You can add your own words, or let the AI write them.</p>
                             </div>
                         )}
-                        {resultPrompt && (loading || audioUrl || error) && (
+                        {resultPrompt && (loading || audioUrl || error || guestLimit) && (
                             <ChatMessage role="user">{resultPrompt}</ChatMessage>
                         )}
                         {loading && (
                             <GenerationWait message={progress.message} elapsedSec={progress.elapsedSec} typical="30 to 60 seconds" />
                         )}
+                        {guestLimit && <Notice title={guestLimit.title}>{guestLimit.message}</Notice>}
                         {error && (
                             <Notice tone="danger" title="The song could not be made">
                                 {error} Please try again, or change your description.

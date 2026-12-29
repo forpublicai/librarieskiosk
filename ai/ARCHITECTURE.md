@@ -89,6 +89,8 @@ Idle rows are also lazy-purged at login time: any `ActiveSession` for a library 
 
 - Guests share one DB row per library. Concurrent kiosk users at one library all hit the same `guest_<slug>` row.
 - Credits renew with the same fixed Monday 12:00am America/Chicago schedule as every other user.
+- When a guest is refused for credits (402), the response carries `guestLimit: { title, message }`. Tool screens show it as is, without "try again".
+- Library admin shows the row as **Guests at this library**. **Pause guest use** sets it to `BANNED` after a confirmation, which stops every guest tool at that library.
 - No conversations / usage logs / media are persisted. Generation routes branch early on `role === 'GUEST'` and return provider URLs with `ephemeral: true`.
 - Client-side state (chat history within a session) is kept in `sessionStorage` via `lib/guestSession.ts`, namespaced with `kiosk_guest_*`. Cleared on logout.
 

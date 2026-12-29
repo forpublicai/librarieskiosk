@@ -14,8 +14,10 @@ import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
 import Composer from '@/components/ui/Composer';
+import Notice from '@/components/ui/Notice';
 import { formatModeCost } from '@/lib/creditCosts';
 import { useGenerationProgress, formatElapsed } from '@/hooks/useGenerationProgress';
+import type { GuestLimit } from '@/lib/guestLimits';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 import { createSseDataParser } from '@/lib/sseLines';
@@ -70,6 +72,7 @@ export default function CodePage() {
     const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     // Read out once by screen readers when a reply ends, instead of every streamed word.
     const [announcement, setAnnouncement] = useState('');
+    const [guestLimit, setGuestLimit] = useState<GuestLimit | null>(null);
     const isGuest = user?.role === 'GUEST';
     const hydratedRef = useRef(false);
 
@@ -204,6 +207,7 @@ export default function CodePage() {
         const newMessages = [...messages, userMessage];
         setMessages(newMessages);
         setInput('');
+        setGuestLimit(null);
         setIsStreaming(true);
         setAnnouncement('');
 
@@ -222,6 +226,14 @@ export default function CodePage() {
 
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
+                if (errData.guestLimit) {
+                    // Nothing was sent, so give the words back.
+                    setMessages(messages);
+                    setInput(content);
+                    setGuestLimit(errData.guestLimit);
+                    await refreshUser();
+                    return;
+                }
                 throw new Error(errData.error || 'Code generation failed');
             }
 
@@ -386,6 +398,7 @@ export default function CodePage() {
                         {waitingForFirstToken && (
                             <ChatMessage thinking={`${progress.message} ${formatElapsed(progress.elapsedSec)}`} />
                         )}
+                        {guestLimit && <Notice title={guestLimit.title}>{guestLimit.message}</Notice>}
                         <div ref={messagesEndRef} />
                     </div>
                 </div>
