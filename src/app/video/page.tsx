@@ -17,7 +17,7 @@ import Notice from '@/components/ui/Notice';
 import { calculateCredits, formatCredits } from '@/lib/creditCosts';
 import { refreshMediaUrl, downloadMedia } from '@/lib/mediaClient';
 import { useGenerationProgress } from '@/hooks/useGenerationProgress';
-import { GUEST_VIDEOS_PER_VISIT, type GuestLimit } from '@/lib/guestLimits';
+import type { GuestLimit } from '@/lib/guestLimits';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import modelConfig from '@/config/models.json';
 
@@ -62,7 +62,7 @@ interface PendingRun {
 
 interface GuestVideoState {
     videoUrl: string | null;
-    /** A clip still being made, so leaving the page does not lose the guest's only video. */
+    /** A clip still being made, so leaving the page does not lose it. */
     pendingRun: PendingRun | null;
     sessions: SessionItem[];
 }
@@ -392,7 +392,7 @@ export default function VideoPage() {
                                 label="Describe the scene"
                                 sendLabel="Make video"
                                 placeholder="A drone shot of a tropical island…"
-                                hint={`Using ${modelConfig.video.label}. Uses ${formatCredits(creditCost)}. ${isGuest ? `Guests can make ${GUEST_VIDEOS_PER_VISIT} per visit. ` : ''}Press Enter to make it.`}
+                                hint={`Using ${modelConfig.video.label}. Uses ${formatCredits(creditCost)}. Press Enter to make it.`}
                                 autoFocus
                             />
                         </span>

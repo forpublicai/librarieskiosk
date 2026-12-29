@@ -290,13 +290,12 @@ test('guest generates music', async ({ page }) => {
     await expectMedia(page, 'music');
 });
 
-test('guest generates one video per visit', async ({ page, expected }) => {
+test('guest generates video', async ({ page }) => {
     test.setTimeout(45_000);
     await guest(page);
     await visit(page, '/video', TOOLS.video[0]);
-    await expect(page.getByText('Guests can make 1 per visit.')).toBeVisible();
 
-    // A clip that the provider refuses does not use up the visit.
+    // A clip that the provider refuses does not block the next one.
     await make(page, 'video', 'Refused sky');
     await expect(page.getByText(/Clip refused\./)).toBeVisible({ timeout: 12000 });
 
@@ -309,25 +308,16 @@ test('guest generates one video per visit', async ({ page, expected }) => {
 
     const { credits } = await guestApi(page);
     const before = await credits();
-    expected.add('429 /api/video');
     await make(page, 'video');
-    await expect(page.getByText('Each guest visit includes 1 video', { exact: true })).toBeVisible();
-    await expect(page.getByText(/try again/)).toHaveCount(0);
-    await expect(page.locator('video')).toBeVisible();
-    expect(await credits(), 'credits after a refused second video').toBe(before);
+    await expectMedia(page, 'video');
+    expect(await credits(), 'credits after a second video in the same visit').toBe(before - 15);
 
-    // Reloading is the same visit. Ending the session starts a new one.
-    await page.reload();
-    expected.add('429 /api/video');
-    await make(page, 'video');
-    await expect(page.getByText('Each guest visit includes 1 video', { exact: true })).toBeVisible();
+    // The next guest does not see this visit's clips.
     await button(page, 'End session').click();
     await expect(page).toHaveURL('/');
     await guest(page);
     await visit(page, '/video', TOOLS.video[0]);
-    await make(page, 'video');
-    await expectMedia(page, 'video');
-    expect(await credits(), 'credits after the next guest makes a video').toBe(before - 15);
+    await expect(page.locator('video')).toHaveCount(0);
 });
 
 test('guest generates image, runs out of credits and gets more from a librarian', async ({ page, browser, expected }) => {
@@ -343,6 +333,10 @@ test('guest generates image, runs out of credits and gets more from a librarian'
     expect(text).toBe('Made with AI. Check important facts.');
     expect(pages).toBe(1);
 
+    await visit(page, '/video', TOOLS.video[0]);
+    await make(page, 'video');
+    await expectMedia(page, 'video');
+
     // Spend the rest of the library's guest credits through the same paid routes.
     const { credits, post } = await guestApi(page);
     const songs = Math.floor(await credits() / 5);
@@ -356,6 +350,7 @@ test('guest generates image, runs out of credits and gets more from a librarian'
         await make(page, tool);
         await expect(page.getByText(message, { exact: true })).toBeVisible();
         await expect(page.getByText(/try again/)).toHaveCount(0);
+        if (tool === 'video') await expectMedia(page, 'video');
     }
     await visit(page, '/chat', 'What would you like to ask?');
     await page.locator('textarea').fill('Reading list');

@@ -94,16 +94,6 @@ model GuideExchange {
   @@index([updatedAt])
 }
 
-/// One video claimed by one guest visit. Holds no prompt and no account.
-model GuestVideo {
-  jti       String
-  slot      Int
-  runId     String?
-  createdAt DateTime @default(now())
-
-  @@id([jti, slot])
-}
-
 model Conversation {
   id        String   @id @default(cuid())
   userId    String

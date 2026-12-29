@@ -89,8 +89,7 @@ Idle rows are also lazy-purged at login time: any `ActiveSession` for a library 
 
 - Guests share one DB row per library. Concurrent kiosk users at one library all hit the same `guest_<slug>` row.
 - Credits renew with the same fixed Monday 12:00am America/Chicago schedule as every other user.
-- Each visit (one guest token) gets `GUEST_VIDEOS_PER_VISIT` videos (default 1), claimed in `GuestVideo` before credits are charged. A clip that fails is given back. End session starts a new visit, so the cap limits accidental overuse, not someone who keeps restarting.
-- When a guest is refused for credits (402) or the video cap (429), the response carries `guestLimit: { title, message }`. Tool screens show it as is, without "try again".
+- When a guest is refused for credits (402), the response carries `guestLimit: { title, message }`. Tool screens show it as is, without "try again".
 - Library admin shows the row as **Guests at this library**. **Pause guest use** sets it to `BANNED` after a confirmation, which stops every guest tool at that library.
 - No conversations / usage logs / media are persisted. Generation routes branch early on `role === 'GUEST'` and return provider URLs with `ephemeral: true`.
 - Client-side state (chat history within a session) is kept in `sessionStorage` via `lib/guestSession.ts`, namespaced with `kiosk_guest_*`. Cleared on logout.
@@ -155,7 +154,6 @@ Notable fields and invariants:
 - **LibraryResources** holds one library's Resources page: a notice and up to six links. `PUT /api/resources` takes the library from the admin's `User` row and refuses any other. `lib/libraryResources.ts` allows only `http` and `https` addresses, both on save and on read. `GET` needs no account: it uses the signed-in account's library, or else the `kiosk_library` cookie. The page draws QR codes in the browser, so no address leaves the kiosk.
 - **GuideExchange.jti** is the durable per-auth-session counter for live Learning Guide questions. It covers patrons and guests, increments through an atomic guarded `updateMany`, and is lazily pruned after 24h.
 - **SurveyResponse** holds one anonymous patron survey: the answers, the library name, the trigger (`button` or `exit`), a coarse visit-length bucket and the time cut to the hour. It has no user, session or IP column, and the id is random. Do not add finer times or visit details: together with the library name they could point to one visit at a small library. See §7.1.
-- **GuestVideo (jti, slot)** is one video claimed by one guest visit. The primary key makes concurrent claims safe, `runId` ties a failed clip to its claim, and rows are pruned after 24h. It holds no prompt and no user.
 
 ## 5. Request flows
 
@@ -180,7 +178,7 @@ Notable fields and invariants:
 1. Client → `POST /api/image` with `Authorization: Bearer <jwt>` and `{prompt}`.
 2. `requireActiveSession` → `requireApproved`.
 3. Fork on `role === 'GUEST'`:
-   - GUEST: (video only: claim the visit's video,) deduct credits, log usage, call NanoGPT, return `{url|b64_json, ephemeral: true}`. Done.
+   - GUEST: deduct credits, log usage, call NanoGPT, return `{url|b64_json, ephemeral: true}`. Done.
    - else: same plus persistence.
 4. Persistence path (`isR2Enabled() === true`):
    1. Fetch the bytes (provider URL via SSRF-safe fetch, or decode `b64_json`).

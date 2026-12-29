@@ -1,7 +1,6 @@
 import InfoHeader from '@/components/InfoHeader';
 import ToolShape, { type ToolName } from '@/components/ui/ToolShape';
 import { formatModeCost } from '@/lib/creditCosts';
-import { GUEST_VIDEOS_PER_VISIT } from '@/lib/guestLimits';
 
 const TOOLS: { tool: ToolName; title: string; description: string }[] = [
     { tool: 'chat', title: 'Chat', description: 'Ask a question, get help writing, or plan something.' },
@@ -74,8 +73,7 @@ export default function GettingStartedPage() {
                                 <p className="lk-row__body">
                                     No sign-up needed. Choose Continue as guest on the sign-in screen. All guests at
                                     this library share <strong>100 credits</strong> a week, so they can run out before
-                                    Monday. Chat is always free. Each visit includes {GUEST_VIDEOS_PER_VISIT} video, and
-                                    nothing is saved when you leave.
+                                    Monday. Chat is always free. Nothing is saved when you leave.
                                 </p>
                             </div>
                         </li>
