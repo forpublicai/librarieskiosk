@@ -24,6 +24,7 @@ const { db, tx } = vi.hoisted(() => {
     return { db, tx };
 });
 vi.mock('server-only', () => ({}));
+vi.mock('@/lib/rateLimit', () => ({ limitAuth: async () => null, clearAuthLimits: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 vi.mock('@/lib/credits', () => ({ renewalIso: vi.fn(), resetCreditsIfNeeded: vi.fn() }));
 vi.mock('bcryptjs', () => ({ compareSync: () => true, hashSync: () => 'hash' }));

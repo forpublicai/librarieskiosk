@@ -22,6 +22,7 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 vi.mock('@/lib/status', () => ({ requireApproved }));
+vi.mock('@/lib/rateLimit', () => ({ limitGeneration: async () => null }));
 vi.mock('@/lib/guideQuota', () => ({ reserveGuideExchange }));
 vi.mock('@/lib/nanogpt', () => ({
     chatComplete,
@@ -138,6 +139,13 @@ describe('POST /api/guide', () => {
         expect(response.status).toBe(200);
         expect(chatComplete).toHaveBeenCalledOnce();
         expect(logUsage).not.toHaveBeenCalled();
+    });
+
+    it('rejects a single oversized word before reserving quota', async () => {
+        const response = await POST(guideRequest({ question: 'x'.repeat(2001), tool: 'image' }) as never);
+        expect(response.status).toBe(400);
+        expect(reserveGuideExchange).not.toHaveBeenCalled();
+        expect(chatComplete).not.toHaveBeenCalled();
     });
 
     it('rejects overlong questions before reserving quota', async () => {

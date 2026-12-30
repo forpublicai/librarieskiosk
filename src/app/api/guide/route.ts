@@ -18,6 +18,8 @@ import {
     TIER_CAPS,
 } from '@/lib/guidePrompt';
 import { reserveGuideExchange } from '@/lib/guideQuota';
+import { limitGeneration } from '@/lib/rateLimit';
+import { readGenerationBody } from '@/lib/generationInput';
 import modelConfig from '@/config/models.json';
 
 export async function POST(request: NextRequest) {
@@ -34,12 +36,8 @@ export async function POST(request: NextRequest) {
         );
     }
 
-    let body: { question?: unknown; tool?: unknown; tier?: unknown };
-    try {
-        body = await request.json();
-    } catch {
-        return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-    }
+    const body = await readGenerationBody(request, 2000);
+    if (body instanceof NextResponse) return body;
 
     try {
         const { question, tool, tier: rawTier } = body;
@@ -49,6 +47,10 @@ export async function POST(request: NextRequest) {
 
         if (!isGuideTool(tool)) {
             return NextResponse.json({ error: 'Unknown tool' }, { status: 400 });
+        }
+
+        if (question.length > 2000) {
+            return NextResponse.json({ error: 'Please use 2,000 characters or fewer.' }, { status: 400 });
         }
 
         const wordCount = countWords(question);
@@ -76,6 +78,9 @@ export async function POST(request: NextRequest) {
                 limitReached: true,
             });
         }
+
+        const blocked = await limitGeneration(authResult.user, true);
+        if (blocked) return blocked;
 
         const cap = TIER_CAPS[tier];
         const systemPrompt = buildGuideSystemPrompt(tool, tier);

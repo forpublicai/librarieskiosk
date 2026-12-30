@@ -501,7 +501,12 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || body.error || 'Guide request failed');
+        if ([400, 413, 429].includes(res.status) && (body.message || body.error)) {
+          setIsThinking(false);
+          await add({ role: 'bot', content: body.message || body.error });
+          return;
+        }
+        throw new Error('Guide request failed');
       }
       const data = await res.json();
       if (data.limitReached) setLiveLimitReached(true);

@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { DUMMY_BCRYPT_HASH } from '@/lib/security';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
+import { limitAuth, clearAuthLimits } from '@/lib/rateLimit';
 import { prisma } from '@/lib/db';
 import { comparePassword, NO_SEAT, signToken, SESSION_IDLE_MS } from '@/lib/auth';
 import { renewalIso, resetCreditsIfNeeded, resetLibraryPoolIfNeeded } from '@/lib/credits';
@@ -11,15 +12,19 @@ export async function POST(request: NextRequest) {
     try {
         const { username, password } = await request.json();
 
-        if (!username || typeof password !== 'string' || !password) {
+        if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
             return NextResponse.json(
                 { error: 'Username and password are required' },
                 { status: 400 }
             );
         }
 
+        const normalized = username.trim().toLowerCase();
+        const blocked = await limitAuth(request, 'login', normalized);
+        if (blocked) return blocked;
+
         const user = await prisma.user.findUnique({
-            where: { username: String(username).trim().toLowerCase() },
+            where: { username: normalized },
         });
 
         const eligible = user && user.role !== 'GUEST';
@@ -30,6 +35,8 @@ export async function POST(request: NextRequest) {
                 { status: 401 }
             );
         }
+
+        await clearAuthLimits(normalized, 'login');
 
         if (user.status === 'BANNED') {
             return NextResponse.json(

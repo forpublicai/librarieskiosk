@@ -15,12 +15,8 @@ import Chip from '@/components/ui/Chip';
 import Composer from '@/components/ui/Composer';
 import { CHAT_STARTERS, type ChatStarter } from '@/lib/chatStarters';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
+import { recentMessages, type Message } from '@/lib/messageLimits';
 import modelConfig from '@/config/models.json';
-
-interface Message {
-    role: 'user' | 'assistant';
-    content: string;
-}
 
 interface ConversationSummary {
     id: string;
@@ -201,7 +197,7 @@ export default function ChatPage() {
             const res = await fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ messages: newMessages }),
+                body: JSON.stringify({ messages: recentMessages(newMessages, 'chat') }),
                 signal: controller.signal,
             });
 

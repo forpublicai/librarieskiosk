@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { comparePassword, hashPassword, requireAuth, isAuthResult } from '@/lib/auth';
+import { comparePassword, replacePassword, requireAuth, isAuthResult } from '@/lib/auth';
 
 export async function POST(request: NextRequest) {
     const authResult = await requireAuth(request);
@@ -42,10 +42,7 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Current password is incorrect' }, { status: 401 });
         }
 
-        await prisma.user.update({
-            where: { id: user.id },
-            data: { passwordHash: hashPassword(newPassword), sessions: { deleteMany: {} } },
-        });
+        await replacePassword(user.id, authResult.user.username, newPassword);
 
         return NextResponse.json({ success: true });
     } catch (error) {

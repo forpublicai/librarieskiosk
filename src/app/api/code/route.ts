@@ -5,6 +5,9 @@ import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { chatStream, getNanogptKey } from '@/lib/nanogpt';
 import { calculateCredits, deductCredits, logUsage, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
+import { limitGeneration } from '@/lib/rateLimit';
+import { messageLimits } from '@/lib/messageLimits';
+import { readMessages } from '@/lib/generationInput';
 import modelConfig from '@/config/models.json';
 
 export async function POST(request: NextRequest) {
@@ -15,14 +18,10 @@ export async function POST(request: NextRequest) {
     if (statusCheck) return statusCheck;
 
     try {
-        const { messages } = await request.json();
-
-        if (!messages || !Array.isArray(messages) || messages.length === 0) {
-            return NextResponse.json(
-                { error: 'Messages array is required' },
-                { status: 400 }
-            );
-        }
+        const messages = await readMessages(request, 'code');
+        if (messages instanceof NextResponse) return messages;
+        const blocked = await limitGeneration(authResult.user);
+        if (blocked) return blocked;
 
         const config = modelConfig.coding;
         const model = config.model;
@@ -47,7 +46,7 @@ export async function POST(request: NextRequest) {
         const lastMessage = messages[messages.length - 1]?.content || '';
         await logUsage(authResult.user, 'code', model, lastMessage, creditCost);
 
-        const stream = await chatStream(fullMessages, model, getNanogptKey(authResult.user.library));
+        const stream = await chatStream(fullMessages, model, getNanogptKey(authResult.user.library), messageLimits.code.maxTokens);
 
         return new Response(stream, {
             headers: {

@@ -152,7 +152,8 @@ export async function chatComplete(
 export async function chatStream(
     messages: Array<{ role: string; content: string }>,
     model: string,
-    apiKey: string
+    apiKey: string,
+    maxTokens: number
 ): Promise<ReadableStream> {
     const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/v1/chat/completions`,
@@ -167,6 +168,7 @@ export async function chatStream(
                 model,
                 messages,
                 stream: true,
+                max_tokens: maxTokens,
             }),
         }
     );

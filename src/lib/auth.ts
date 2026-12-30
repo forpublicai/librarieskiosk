@@ -2,7 +2,8 @@ import 'server-only';
 import { SignJWT, jwtVerify } from 'jose';
 import { hashSync, compareSync } from 'bcryptjs';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from './db';
+import { prisma } from '@/lib/db';
+import { clearAuthLimits } from '@/lib/rateLimit';
 
 const JWT_SECRET = new TextEncoder().encode(
     process.env.JWT_SECRET || (() => { throw new Error('JWT_SECRET env var is required'); })()
@@ -46,6 +47,16 @@ export function hashPassword(plain: string): string {
 
 export function comparePassword(plain: string, hash: string): boolean {
     return compareSync(plain, hash);
+}
+
+export async function replacePassword(userId: string, username: string, password: string) {
+    await prisma.$transaction([
+        prisma.user.update({
+            where: { id: userId },
+            data: { passwordHash: hashPassword(password), sessions: { deleteMany: {} } },
+        }),
+        clearAuthLimits(username, 'login', 'reset', 'lookup'),
+    ]);
 }
 
 type AuthResult = { user: TokenPayload & { jti: string; status: 'APPROVED' | 'PENDING' } };
