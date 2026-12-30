@@ -60,7 +60,8 @@ async function createHeldSession(amount: number, createdAt?: Date): Promise<stri
             userId: userId!,
             mode: 'video',
             prompt: 'verify-credithold',
-            providerRunId: `verify_run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            // No remote job exists. Exercise the unknown-status cutoff locally.
+            providerRunId: null,
             storageProvider: 'R2',
             storageStatus: 'PENDING',
             heldCredits: amount,
@@ -156,13 +157,17 @@ async function scenarioSweeper() {
     await resetBalance();
     const balBefore = await getBalance();
 
-    const oldId = await createHeldSession(10, new Date(Date.now() - 2 * 60 * 60 * 1000));
+    const oldId = await createHeldSession(10, new Date(Date.now() - 5 * 60 * 60 * 1000));
+    const pendingId = await createHeldSession(10, new Date(Date.now() - 2 * 60 * 60 * 1000));
     const freshId = await createHeldSession(7);
 
     const refunded = await sweepStaleCreditHolds(30);
     // sweepStaleCreditHolds counts ALL stale rows in the DB matching the cutoff,
     // not just ours. Assert ours specifically.
     assertEq('stale row heldCredits cleared', null, await getHeld(oldId));
+    assertEq('unconfirmed job remains held before the cutoff', 10, await getHeld(pendingId));
+    assertEq('refunded video cannot be delivered', 'FAILED',
+        (await prisma.mediaSession.findUniqueOrThrow({ where: { id: oldId } })).storageStatus);
     assertEq('fresh row heldCredits untouched', 7, await getHeld(freshId));
     // Balance must reflect our row only — other stale rows in the DB would
     // refund to their own users.

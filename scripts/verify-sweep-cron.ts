@@ -38,16 +38,16 @@ async function setup() {
             userId,
             mode: 'video',
             prompt: 'verify-sweep',
-            providerRunId: `verify_sweep_run_${suffix}`,
+            providerRunId: null, // No remote job exists. Exercise the four-hour cutoff.
             storageProvider: 'R2',
             storageStatus: 'PENDING',
             heldCredits: HOLD,
-            createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+            createdAt: new Date(Date.now() - 5 * 60 * 60 * 1000),
         },
         select: { id: true },
     });
     mediaSessionId = ms.id;
-    console.log(`seeded user ${userId} credits=${STARTING}, held row ${mediaSessionId} heldCredits=${HOLD} createdAt=-2h`);
+    console.log(`seeded user ${userId} credits=${STARTING}, held row ${mediaSessionId} heldCredits=${HOLD} createdAt=-5h`);
 }
 
 async function hitCron() {
@@ -63,13 +63,13 @@ async function hitCron() {
 
 async function verify() {
     const u = await prisma.user.findUniqueOrThrow({ where: { id: userId! }, select: { credits: true } });
-    const ms = await prisma.mediaSession.findUniqueOrThrow({ where: { id: mediaSessionId! }, select: { heldCredits: true } });
+    const ms = await prisma.mediaSession.findUniqueOrThrow({ where: { id: mediaSessionId! }, select: { heldCredits: true, storageStatus: true } });
 
     const balanceOk = u.credits === STARTING + HOLD;
     const heldOk = ms.heldCredits === null;
     console.log(`balance: ${u.credits} ${balanceOk ? '✓' : '✗'} (expected ${STARTING + HOLD})`);
     console.log(`heldCredits: ${ms.heldCredits} ${heldOk ? '✓' : '✗'} (expected null)`);
-    if (!balanceOk || !heldOk) throw new Error('sweep did not settle as expected');
+    if (!balanceOk || !heldOk || ms.storageStatus !== 'FAILED') throw new Error('sweep did not settle as expected');
 }
 
 async function teardown() {
