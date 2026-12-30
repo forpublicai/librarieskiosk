@@ -120,7 +120,22 @@ test('pending signups and heartbeats leave one seat for exactly one concurrent a
         await signOut(patron.token);
 
         await query(`UPDATE "User" SET status = 'APPROVED' WHERE username = 'waitingreader'`);
-        const attempts = await Promise.all([signIn('patron', 'test-patron'), signIn('waitingreader', 'reader123')]);
+        // Hold both user rows so the first seat insert waits on its foreign key.
+        // Without the library lock both requests would count zero before either insert finishes.
+        const hold = await db.underlyingDriver().connect();
+        await hold.query('BEGIN');
+        await hold.query(`SELECT id FROM "User" WHERE username IN ('patron', 'waitingreader') FOR UPDATE`);
+        const logins = Promise.all([signIn('patron', 'test-patron'), signIn('waitingreader', 'reader123')]);
+        try {
+            await expect.poll(() => query(`
+                SELECT count(*)::int FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+            `), { message: 'both logins waiting in PostgreSQL', timeout: 4000 }).toEqual([[2]]);
+        } finally {
+            await hold.query('ROLLBACK');
+            hold.release();
+        }
+        const attempts = await logins;
         expect(attempts.map(r => r.status()).sort(), 'approved logins at capacity one').toEqual([200, 409]);
         expect((await attempts.find(r => r.status() === 409)!.json()).code).toBe('LIBRARY_AT_CAPACITY');
         const winner = await attempts.find(r => r.status() === 200)!.json();
