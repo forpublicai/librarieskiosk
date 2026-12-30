@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
 
         if (authResult.user.role !== 'GUEST') {
             // creditsUsed=0: the guide is free; this row is for visibility only.
-            await logUsage(authResult.user.userId, 'guide', model, question.trim(), 0);
+            await logUsage(authResult.user, 'guide', model, question.trim(), 0);
         }
 
         return NextResponse.json({

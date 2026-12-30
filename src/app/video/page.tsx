@@ -86,11 +86,11 @@ export default function VideoPage() {
     }, [user, isLoading, router]);
 
     useEffect(() => {
-        if (token && !isGuest) loadSessions();
+        if (token && !isLoading && !isGuest) loadSessions();
         return () => {
             if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
         };
-    }, [token, isGuest]);
+    }, [token, isLoading, isGuest]);
 
     useEffect(() => {
         if (!user || hydratedRef.current) return;

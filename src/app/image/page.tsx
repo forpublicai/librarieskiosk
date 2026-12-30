@@ -78,8 +78,8 @@ export default function ImagePage() {
     }, [user, isLoading, router]);
 
     useEffect(() => {
-        if (token && !isGuest) loadSessions();
-    }, [token, isGuest]);
+        if (token && !isLoading && !isGuest) loadSessions();
+    }, [token, isLoading, isGuest]);
 
     useEffect(() => {
         if (!user || hydratedRef.current) return;

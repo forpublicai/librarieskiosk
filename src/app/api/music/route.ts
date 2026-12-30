@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
                 throw error;
             }
             const model = modelConfig.music.model;
-            await logUsage(authResult.user.userId, 'music', model, prompt, creditCost);
+            await logUsage(authResult.user, 'music', model, prompt, creditCost);
             const result = await generateMusic(prompt, lyrics || '', model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
             // Return provider URL directly without R2 persistence
             if (result.audioUrl) {
@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
         }
 
         const model = modelConfig.music.model;
-        await logUsage(authResult.user.userId, 'music', model, prompt, creditCost);
+        await logUsage(authResult.user, 'music', model, prompt, creditCost);
 
         const result = await generateMusic(prompt, lyrics || '', model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
 

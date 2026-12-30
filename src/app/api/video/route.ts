@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
     }
 
     const model = modelConfig.video.model;
-    await logUsage(authResult.user.userId, 'video', model, prompt, creditCost);
+    await logUsage(authResult.user, 'video', model, prompt, creditCost);
 
     // From here on, any failure before we hand off to async polling must
     // refund the credits we just deducted — the client has no way to recover

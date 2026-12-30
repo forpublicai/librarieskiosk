@@ -7,7 +7,7 @@ const mediaSession = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: { mediaSession } }));
 vi.mock('@/lib/auth', () => ({
-    requireAuth: async () => ({ user: { userId: 'reader', library: 'Public AI', role: 'PATRON' } }),
+    requirePersonalAuth: async () => ({ user: { userId: 'reader', library: 'Public AI', role: 'PATRON' } }),
     isAuthResult: () => true,
     verifyToken: async () => ({ userId: 'shared', role: 'GUEST' }),
 }));

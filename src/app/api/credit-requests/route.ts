@@ -1,12 +1,12 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 
 // POST /api/credit-requests — patron submits a credit request
 export async function POST(request: NextRequest) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     try {
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
 
 // GET /api/credit-requests — patron views their request history
 export async function GET(request: NextRequest) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const requests = await prisma.creditRequest.findMany({

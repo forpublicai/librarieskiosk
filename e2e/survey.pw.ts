@@ -38,12 +38,12 @@ async function chat(page: Page, prompt: string) {
     await expect(page.getByText(`Answer: café ☕ for ${prompt}`, { exact: true })).toBeVisible();
 }
 
-/** Nothing of the visit is left in the browser. The theme and "tour seen" flags belong to the device. */
+/** Nothing of the visit is left in the browser. Only the theme belongs to the device. */
 async function expectWiped(page: Page) {
     await expect(page).toHaveURL('/');
     await expect(page.locator('h1')).toHaveText('Sign in');
-    const left = await page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]);
-    expect(left.filter(key => key !== 'theme' && !key.startsWith('cm_'))).toEqual([]);
+    expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual([]);
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key !== 'theme'))).toEqual([]);
 }
 
 async function expectCleanNextGuest(page: Page, oldPrompt: string) {
@@ -102,6 +102,34 @@ test('floating button opens the survey and saves every answer without identity',
     await expect(survey(page)).toHaveCount(0);
 });
 
+test('a second guest cannot read the previous guest’s usage on the same kiosk', async ({ page }) => {
+    const firstLogin = page.waitForResponse('**/api/auth/guest').then(response => response.json());
+    await guest(page);
+    const first = await firstLogin;
+    expect(first.user.username).toBe('guest_pottsboro_tx');
+    const guestChats = () => sql(`
+        SELECT l.prompt, l."creditsUsed" FROM "UsageLog" l JOIN "User" u ON u.id = l."userId"
+        WHERE u.username = 'guest_pottsboro_tx' AND l.mode = 'chat' ORDER BY l."createdAt"
+    `);
+    const before = await guestChats();
+    const prompt = 'Write my private letter';
+    await chat(page, prompt);
+    expect(await guestChats()).toEqual([...before, { prompt: '', creditsUsed: 0 }]);
+    await button(page, 'End session').click();
+    await expectWiped(page);
+
+    const secondLogin = page.waitForResponse('**/api/auth/guest').then(response => response.json());
+    await expectCleanNextGuest(page, prompt);
+    const second = await secondLogin;
+    expect(second.user.id).toBe(first.user.id);
+    expect(second.token).not.toBe(first.token);
+    const response = await page.request.get('/api/account/usage', {
+        headers: { Authorization: `Bearer ${second.token}` },
+    });
+    expect(response.status(), 'second guest usage history').toBe(403);
+    expect(await response.text()).not.toContain(prompt);
+});
+
 test('ending a session within five minutes shows no survey and wipes the chat', async ({ page }) => {
     await guest(page);
     await chat(page, 'Early exit');
@@ -154,6 +182,12 @@ test('patron sign-out frees the kiosk before the survey, and a late reply does n
     await expect(page.locator('h1')).toHaveText('Hi patron, what would you like to do today?');
     await visit(page, '/chat', 'What would you like to ask?');
     await button(page, 'Skip tour').click();
+    await page.evaluate(() => {
+        localStorage.setItem('theme', 'dark');
+        localStorage.setItem('cm_patron_chat', 'true');
+        localStorage.setItem('guide_tier_patron', '2');
+        sessionStorage.setItem('mediaUrlCache:v1:example', 'private URL');
+    });
     // The visit length must survive the full page loads above.
     await page.clock.fastForward('05:01');
 
@@ -179,6 +213,7 @@ test('patron sign-out frees the kiosk before the survey, and a late reply does n
     await page.clock.runFor(1000);
     await button(page, 'Skip survey').click();
     await expectWiped(page);
+    expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('dark');
 });
 
 test('survey works by keyboard with large targets and follow-ups only on yes', async ({ page }) => {

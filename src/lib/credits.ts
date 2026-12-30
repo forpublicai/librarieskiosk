@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { Prisma } from '@/generated/prisma/client';
+import type { TokenPayload } from './auth';
 import { prisma } from './db';
 import { getFixedWeeklyRenewalWindow, nextFixedWeeklyRenewAt } from './creditRenewalWindow';
 import { CREDIT_COSTS, calculateCredits } from './creditCosts';
@@ -406,27 +407,20 @@ export async function resetLibrariesPoolsIfNeeded(libraryNames?: string[]): Prom
     return resetDueLibraryRows(libraries, currentResetAt);
 }
 
-/**
- * Log a usage event. Skips logging for the shared guest account.
- */
+/** Count shared guest activity without retaining the prompt. */
 export async function logUsage(
-    userId: string,
+    { userId, role }: Pick<TokenPayload, 'userId' | 'role'>,
     mode: string,
     model: string,
     prompt: string,
     creditsUsed: number = 1
 ): Promise<void> {
-    // Skip logging for the shared guest account (ephemeral sessions, data not persisted)
-    if (userId === 'guest') {
-        return;
-    }
-
     await prisma.usageLog.create({
         data: {
             userId,
             mode,
             model,
-            prompt: prompt.slice(0, 500), // truncate for storage
+            prompt: role === 'GUEST' ? '' : prompt.slice(0, 500),
             creditsUsed,
         },
     });

@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requireAuth, requirePersonalAuth, isAuthResult } from '@/lib/auth';
 
 interface RouteParams {
     params: Promise<{ id: string }>;
@@ -10,7 +10,7 @@ interface RouteParams {
 
 // GET /api/conversations/[id] — load full conversation with messages
 export async function GET(request: NextRequest, { params }: RouteParams) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const { id } = await params;
@@ -74,7 +74,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 
 // DELETE /api/conversations/[id]
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const { id } = await params;

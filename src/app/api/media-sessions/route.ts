@@ -2,13 +2,13 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
 import { isR2Enabled } from '@/lib/env';
 import { getMediaReadUrl } from '@/lib/mediaUrlCache';
 
 // GET /api/media-sessions?mode=image|video|music — list user's sessions
 export async function GET(request: NextRequest) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     if (authResult.user.role === 'GUEST') return NextResponse.json({ sessions: [] });
@@ -99,7 +99,7 @@ export async function GET(request: NextRequest) {
 // Older clients still POST after generation. Acknowledge an existing result,
 // but never create an authenticated download source from a browser URL.
 export async function POST(request: NextRequest) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     try {
