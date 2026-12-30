@@ -33,6 +33,11 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 const HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 
+// A reply can finish after the originating tab signed out or switched accounts.
+export function isCurrentSession(token: string | null) {
+    return !!token && localStorage.getItem(TOKEN_KEY) === token;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [token, setToken] = useState<string | null>(null);
@@ -138,6 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const fetchUser = async (authToken: string) => {
+        if (!isCurrentSession(authToken)) return;
         try {
             const res = await fetch('/api/auth/me', {
                 headers: { Authorization: `Bearer ${authToken}` },
@@ -145,7 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const data = res.ok ? await res.json() : null;
             // The session may have ended or changed while this was in flight, for example
             // when a chat reply finished after sign-out. Do not bring the old patron back.
-            if (localStorage.getItem(TOKEN_KEY) !== authToken) return;
+            if (!isCurrentSession(authToken)) return;
             if (data) {
                 setUser(data.user);
             } else if (res.status < 500) {

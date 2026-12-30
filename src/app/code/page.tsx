@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuth } from '@/components/AuthProvider';
+import { isCurrentSession, useAuth } from '@/components/AuthProvider';
 import Header from '@/components/Header';
 import GuidePanel from '@/components/GuidePanel';
 import AssistantReply from '@/components/AssistantReply';
@@ -67,7 +67,6 @@ export default function CodePage() {
     // Error replies this page made in this visit, so only they show as a failure notice.
     const [errorReplies, setErrorReplies] = useState<string[]>([]);
     const messagesEndRef = useRef<HTMLDivElement>(null);
-    const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     // Read out once by screen readers when a reply ends, instead of every streamed word.
     const [announcement, setAnnouncement] = useState('');
     const isGuest = user?.role === 'GUEST';
@@ -86,10 +85,6 @@ export default function CodePage() {
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
-
-    useEffect(() => {
-        if (token && !isGuest) loadConversations();
-    }, [token, isGuest]);
 
     // Hydrate guest state from sessionStorage once we know the role.
     useEffect(() => {
@@ -124,7 +119,7 @@ export default function CodePage() {
         setCodeBlocks(blocks);
     }, [messages]);
 
-    const loadConversations = async () => {
+    const loadConversations = useCallback(async () => {
         try {
             const res = await fetch('/api/conversations?mode=code', {
                 headers: { Authorization: `Bearer ${token}` },
@@ -134,7 +129,11 @@ export default function CodePage() {
                 setConversations(data.conversations);
             }
         } catch { /* ignore */ }
-    };
+    }, [token]);
+
+    useEffect(() => {
+        if (token && !isGuest) loadConversations();
+    }, [token, isGuest, loadConversations]);
 
     const loadConversation = async (id: string) => {
         try {
@@ -149,8 +148,8 @@ export default function CodePage() {
         } catch { /* ignore */ }
     };
 
-    const saveConversation = useCallback(async (msgs: Message[], convId: string | null) => {
-        if (msgs.length === 0) return;
+    const saveConversation = async (msgs: Message[], convId: string | null) => {
+        if (!isCurrentSession(token) || msgs.length === 0) return;
         if (isGuest) return; // Guests persist via sessionStorage, not the DB.
         const title = msgs[0]?.content.slice(0, 60) || 'New Code Chat';
         try {
@@ -169,16 +168,11 @@ export default function CodePage() {
                 if (res.ok) {
                     const data = await res.json();
                     setActiveConvId(data.conversation.id);
-                    loadConversations();
+                    if (isCurrentSession(token)) await loadConversations();
                 }
             }
         } catch { /* ignore */ }
-    }, [token, isGuest]);
-
-    const scheduleSave = useCallback((msgs: Message[], convId: string | null) => {
-        if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-        saveTimeoutRef.current = setTimeout(() => saveConversation(msgs, convId), 500);
-    }, [saveConversation]);
+    };
 
     const handleNewChat = () => {
         setMessages([]);
@@ -263,7 +257,7 @@ export default function CodePage() {
 
             const finalMessages = [...newMessages, { role: 'assistant' as const, content: assistantContent }];
             setMessages(finalMessages);
-            scheduleSave(finalMessages, activeConvId);
+            await saveConversation(finalMessages, activeConvId);
             outcome = assistantContent.trim() ? 'Answer ready' : '';
             await refreshUser();
         } catch (err) {
@@ -273,7 +267,7 @@ export default function CodePage() {
                     ? [...newMessages, { role: 'assistant' as const, content: assistantContent }]
                     : newMessages;
                 setMessages(stoppedMessages);
-                scheduleSave(stoppedMessages, activeConvId);
+                await saveConversation(stoppedMessages, activeConvId);
                 outcome = 'Answer stopped';
                 await refreshUser();
             } else {
