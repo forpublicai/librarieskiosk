@@ -40,19 +40,19 @@ export const test = base.extend<{ expected: Set<string> }>({
         await use(expected);
         expect(errors).toEqual([]);
         expect([...expected]).toEqual([]);
+        if (new URL(page.url()).origin === baseURL) await endVisit(page);
     }, { auto: true }],
 });
 
 // Tests that end while signed in share a database with the next browser.
 // Release their own session through the API and verify the token stopped working.
-test.afterEach(async ({ page, baseURL }) => {
-    if (new URL(page.url()).origin !== baseURL) return;
+async function endVisit(page: Page) {
     const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
     if (!token) return;
     const headers = { Authorization: `Bearer ${token}` };
     expect((await page.request.post('/api/auth/logout', { headers })).status()).toBe(200);
     expect((await page.request.get('/api/auth/me', { headers })).status()).toBe(401);
-});
+}
 
 export async function visit(page: Page, path: string, title: string) {
     expect((await page.goto(path))?.status()).toBe(200);
