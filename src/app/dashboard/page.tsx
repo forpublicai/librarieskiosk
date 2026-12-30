@@ -11,6 +11,7 @@ import Notice from '@/components/ui/Notice';
 import Spinner from '@/components/ui/Spinner';
 import type { ToolName } from '@/components/ui/ToolShape';
 import { formatModeCost } from '@/lib/creditCosts';
+import { readSessionClaims } from '@/lib/sessionClaims';
 
 const modes: { tool: ToolName; title: string; description: string; href: string }[] = [
     { tool: 'chat', title: 'Chat', description: 'Ask a question, get help writing, or plan something.', href: '/chat' },
@@ -21,7 +22,7 @@ const modes: { tool: ToolName; title: string; description: string; href: string 
 ];
 
 export default function DashboardPage() {
-    const { user, logout, isLoading } = useAuth();
+    const { user, token, logout, isLoading } = useAuth();
     const router = useRouter();
 
     useEffect(() => {
@@ -83,8 +84,9 @@ export default function DashboardPage() {
             <Header showBack={false} />
 
             <main className="lk-home">
+                {readSessionClaims(token).home && <p className="lk-home__library">From your library: {user.library}</p>}
                 <h1 className="lk-display">
-                    {isGuest ? 'What would you like to do today?' : `Hi ${user.username}, what would you like to do today?`}
+                    {isGuest || user.cardholder ? 'What would you like to do today?' : `Hi ${user.username}, what would you like to do today?`}
                 </h1>
 
                 <div className="lk-home__grid">

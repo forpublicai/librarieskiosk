@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
 import SurveyDialog from '@/components/SurveyDialog';
 import Button from '@/components/ui/Button';
+import { readSessionClaims } from '@/lib/sessionClaims';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import {
     SESSION_STARTED_KEY,
@@ -43,6 +44,8 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
     const endingRef = useRef(false);
 
     const libraryName = user?.library;
+    // The questions are about the kiosk, so people at home are not asked.
+    const isHome = pathname === '/signin' || readSessionClaims(token).home;
     const isStaff = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
     const endSession = useCallback(async () => {
@@ -50,7 +53,7 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
         endingRef.current = true;
         try {
             const elapsed = elapsedNow();
-            const offer = !isStaff && shouldOfferExitSurvey(elapsed) && !loadGuestState<boolean>(SENT_KEY);
+            const offer = !isStaff && !isHome && shouldOfferExitSurvey(elapsed) && !loadGuestState<boolean>(SENT_KEY);
             // Wipe the session first. The survey then opens over the sign-in page,
             // so nothing of this visit is left if the patron walks away from it.
             await logout();
@@ -59,10 +62,10 @@ export function SurveyProvider({ children }: { children: ReactNode }) {
         } finally {
             endingRef.current = false;
         }
-    }, [isStaff, libraryName, logout]);
+    }, [isStaff, isHome, libraryName, logout]);
 
     const open = survey !== null && survey.token === token;
-    const showButton = !isLoading && !isStaff && !pathname.startsWith('/admin');
+    const showButton = !isLoading && !isStaff && !isHome && !pathname.startsWith('/admin');
 
     return (
         <SurveyContext.Provider value={{ endSession }}>

@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
             credits: true,
             creditsResetAt: true,
             library: true,
+            cardHash: true,
         },
     });
 
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest) {
             credits: displayCredits,
             library: user.library,
             creditsRenewAt,
+            cardholder: user.cardHash !== null,
         },
     });
 }

@@ -7,6 +7,7 @@ import { useIdleSession } from '@/hooks/useIdleSession';
 import { clearAllGuestState } from '@/lib/guestSession';
 import { guideTierKey, LEGACY_GUIDE_TIER_KEY } from '@/lib/guideConstants';
 import { LAST_ACTIVITY_KEY, recordActivity } from '@/lib/idleSession';
+import { readSessionClaims } from '@/lib/sessionClaims';
 import { SESSION_STARTED_KEY } from '@/lib/survey';
 
 interface User {
@@ -17,6 +18,8 @@ interface User {
     credits: number;
     creditsRenewAt: string | null;
     library: string;
+    /** Signed in with a library card, so there is no username or password. */
+    cardholder?: boolean;
 }
 
 interface AuthContextType {
@@ -127,7 +130,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     }, [token, isPatron, logout]);
 
-    const { secondsLeft, keepGoing } = useIdleSession(token, {
+    // No idle limit on a device the patron called their own.
+    const idleToken = readSessionClaims(token).remembered ? null : token;
+    const { secondsLeft, keepGoing } = useIdleSession(idleToken, {
         onActivity: () => { hadActivityRef.current = true; },
         onEnd: logout,
     });

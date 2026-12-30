@@ -92,6 +92,23 @@ Idle rows are also lazy-purged at login time: any `ActiveSession` for a library 
 - No conversations / usage logs / media are persisted. Generation routes branch early on `role === 'GUEST'` and return provider URLs with `ephemeral: true`.
 - Client-side state (chat history within a session) is kept in `sessionStorage` via `lib/guestSession.ts`, namespaced with `kiosk_guest_*`. Cleared on logout.
 
+### 2.5 Sign-in from home
+
+Off by default. `HOME_ACCESS_ENABLED=true` opens `/signin`, and each library picks its methods in `HOME_SIGNIN_<SLUG>` (see `.env.example`). Both can be on together.
+
+| Method | Who can use it | How it is checked |
+|--------|----------------|-------------------|
+| `account` | A patron who made an account at the kiosk | Our username and password. Staff and guest accounts are refused. |
+| `card` | Anyone with a card at that library | The library's own system, over SIP2 ([src/lib/libraryCard](../src/lib/libraryCard)). The first sign-in opens an approved `PATRON` account. |
+
+- **Gate.** A good sign-in sets a signed `home_access` cookie. The middleware lets it reach the paths in `PATRON_PATHS` ([src/lib/homeAccess.ts](../src/lib/homeAccess.ts)) and nothing else. A new route is kiosk-only until it is added there. A kiosk (valid `kiosk_access`) never shows `/signin`.
+- **Sessions.** Home rows in `ActiveSession` have `remote = true`. They take no kiosk seat, and kiosk sign-ins do not sweep them. They end after 10 idle minutes unless the patron chose to stay signed in, which sets `expiresAt` 14 days ahead. One account can have three home sessions.
+- **What we store about a card.** Only `User.cardHash`, an HMAC of library and number. Never the number, the PIN, or the name and address that SIP2 also returns. We cannot re-check a card later, which is why a remembered session has a fixed end.
+- **Guessing.** Five tries per card or username, and 30 per address, in 15 minutes (`SignInAttempt`).
+- **Cost.** `weeklyPatrons` limits how many cardholders can use the tools in a week. Each still has the normal weekly credits. Deleting a cardholder's work keeps the account row, so it cannot be used to refill credits.
+
+**Before a library goes live with cards:** sign in with a real card and a *wrong* PIN and make sure it is refused. Some SIP2 servers answer "PIN is right" when PIN checking is switched off on their side.
+
 ## 3. Per-library multi-tenancy
 
 The whole concept of a "library" is layered on top of a *single string* — `User.library` and `Library.name`. There is no foreign key. This is intentional (it lets `User.library = "Guest"` for the legacy guest), but it is also the single largest footgun in the codebase.

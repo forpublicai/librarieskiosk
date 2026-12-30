@@ -37,6 +37,8 @@ model User {
   creditsResetAt      DateTime        @default(now())
   securityQuestion    String?
   securityAnswerHash  String?
+  // Set only for accounts opened with a library card. A keyed hash: never store the number or PIN.
+  cardHash            String?         @unique
   loginCount          Int             @default(0)
   lastLoginAt         DateTime?
   createdAt           DateTime        @default(now())
@@ -76,9 +78,20 @@ model ActiveSession {
   jti          String   @unique
   createdAt    DateTime @default(now())
   lastActivity DateTime @default(now())
+  remote       Boolean  @default(false) // signed in from home, so it takes no kiosk seat
+  expiresAt    DateTime? // set only when "stay signed in" was chosen; replaces the idle limit
 
   @@index([library, lastActivity])
   @@index([userId])
+}
+
+// Failed home sign-ins, to stop PIN guessing. Keys are hashed.
+model SignInAttempt {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
 }
 
 model GuideExchange {

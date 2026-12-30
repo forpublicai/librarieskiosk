@@ -13,18 +13,31 @@ export interface TokenPayload {
     role: 'SUPER_ADMIN' | 'ADMIN' | 'PATRON' | 'GUEST';
     library: string;
     jti?: string;
+    /** Signed in from home, not at a kiosk. */
+    home?: boolean;
+    /** The patron chose to stay signed in on their own device. */
+    remembered?: boolean;
 }
 
 export const SESSION_IDLE_MS = 10 * 60 * 1000; // 10 minutes
 
-export async function signToken(payload: TokenPayload): Promise<string> {
+/** Remembered home sessions run to a fixed date. All others end after 10 idle minutes. */
+export function isSessionLive(
+    session: { lastActivity: Date; expiresAt: Date | null },
+    now = new Date()
+): boolean {
+    if (session.expiresAt) return now < session.expiresAt;
+    return now.getTime() - session.lastActivity.getTime() <= SESSION_IDLE_MS;
+}
+
+export async function signToken(payload: TokenPayload, expiresAt?: Date): Promise<string> {
     const jti = payload.jti || crypto.randomUUID();
     const { jti: _ignored, ...rest } = payload;
     return new SignJWT(rest as unknown as Record<string, unknown>)
         .setProtectedHeader({ alg: 'HS256' })
         .setJti(jti)
         .setIssuedAt()
-        .setExpirationTime('8h')
+        .setExpirationTime(expiresAt ?? '8h')
         .sign(JWT_SECRET);
 }
 
@@ -84,7 +97,7 @@ export async function requireActiveSession(
 
     const session = await prisma.activeSession.findUnique({ where: { jti: user.jti } });
     const now = new Date();
-    if (!session || now.getTime() - session.lastActivity.getTime() > SESSION_IDLE_MS) {
+    if (!session || !isSessionLive(session, now)) {
         if (session) {
             await prisma.activeSession.delete({ where: { jti: user.jti } }).catch(() => {});
         }
