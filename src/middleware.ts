@@ -6,6 +6,15 @@ import {
     isValidKioskAccessCookie,
     timingSafeEqualString,
 } from '@/lib/kioskAccess';
+import {
+    HOME_ACCESS_COOKIE,
+    HOME_LIBRARY_COOKIE,
+    isHomeAccessEnabled,
+    isHomePatronPath,
+    isHomePublicFile,
+    isHomePublicPath,
+    isValidHomeAccessCookie,
+} from '@/lib/homeAccess';
 
 export async function middleware(request: NextRequest) {
     const token = process.env.KIOSK_ACCESS_TOKEN;
@@ -39,7 +48,28 @@ export async function middleware(request: NextRequest) {
     // If a validly signed, unexpired cookie is present, allow through
     const cookie = request.cookies.get(KIOSK_ACCESS_COOKIE);
     if (await isValidKioskAccessCookie(cookie?.value, token)) {
+        // The kiosk is a shared screen with its own sign-in. Keep the home one off it.
+        if (isHomePublicPath(pathname)) {
+            return pathname.startsWith('/api/')
+                ? NextResponse.json({ error: 'Use the kiosk sign-in on this device.' }, { status: 403 })
+                : NextResponse.redirect(new URL('/', request.url));
+        }
         return NextResponse.next();
+    }
+
+    // Away from the kiosk: the home sign-in, then the patron pages for whoever passed it.
+    const homeEnabled = isHomeAccessEnabled();
+    if (homeEnabled) {
+        if (isHomePublicPath(pathname) || isHomePublicFile(pathname)) return NextResponse.next();
+        if (isHomePatronPath(pathname) && await isValidHomeAccessCookie(request.cookies.get(HOME_ACCESS_COOKIE)?.value)) {
+            return NextResponse.next();
+        }
+        // This browser has signed in from home before, so send it back there and
+        // not to a dead end. API calls still get the refusal below.
+        const isPage = pathname === '/' || isHomePatronPath(pathname);
+        if (isPage && !pathname.startsWith('/api/') && request.cookies.has(HOME_LIBRARY_COOKIE)) {
+            return NextResponse.redirect(new URL('/signin', request.url));
+        }
     }
 
     // No valid cookie, no token — blocked
@@ -59,7 +89,9 @@ export async function middleware(request: NextRequest) {
 <body>
   <div class="box">
     <h1>Access Restricted</h1>
-    <p>This service is only available on authorized library kiosk devices.</p>
+    ${homeEnabled
+        ? '<p>This page opens on library kiosks.</p><p><a href="/signin">At home? Sign in with your library</a></p>'
+        : '<p>This service is only available on authorized library kiosk devices.</p>'}
   </div>
 </body>
 </html>`,

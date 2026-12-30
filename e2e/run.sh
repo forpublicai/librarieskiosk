@@ -22,6 +22,10 @@ export JWT_SECRET=local-only-test-session-signing-key KIOSK_ACCESS_TOKEN=local-t
 export ADMIN_PASSWORD=test-admin PATRON_PASSWORD=test-patron USE_R2_PERSISTENCE=false
 export NANOGPT_API_KEY=local-test NANOGPT_API_KEY_POTTSBORO_TX=local-branch NEXT_TELEMETRY_DISABLED=1
 export PORT=$(port)
+# Home sign-in: Pottsboro offers both ways, Salem City only kiosk accounts. e2e/home.pw.ts runs the card server.
+export SIP2_PORT=$(port) HOME_ACCESS_ENABLED=true CARD_HASH_SECRET=local-only-card-key
+export HOME_SIGNIN_POTTSBORO_TX=card,account HOME_SIGNIN_SALEM_CITY_UT=account
+export CARD_SYSTEM_POTTSBORO_TX="{\"type\":\"sip2\",\"host\":\"127.0.0.1\",\"port\":$SIP2_PORT,\"tls\":false,\"username\":\"publicai\",\"password\":\"local\"}"
 npm run db:deploy
 # The seed command prints test credentials on stdout.
 npm run db:seed >/dev/null

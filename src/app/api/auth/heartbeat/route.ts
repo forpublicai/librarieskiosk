@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult, SESSION_IDLE_MS } from '@/lib/auth';
+import { requireAuth, isAuthResult, isSessionLive } from '@/lib/auth';
 
 export async function POST(request: NextRequest) {
     const result = await requireAuth(request);
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     const session = await prisma.activeSession.findUnique({ where: { jti: user.jti } });
     const now = new Date();
 
-    if (!session || now.getTime() - session.lastActivity.getTime() > SESSION_IDLE_MS) {
+    if (!session || !isSessionLive(session, now)) {
         if (session) {
             await prisma.activeSession.delete({ where: { jti: user.jti } }).catch(() => {});
         }

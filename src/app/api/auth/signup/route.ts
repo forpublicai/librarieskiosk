@@ -2,7 +2,8 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { hashPassword, signToken, SESSION_IDLE_MS } from '@/lib/auth';
+import { claimKioskSeat } from '@/lib/kioskSeats';
+import { hashPassword, signToken } from '@/lib/auth';
 import { hashSecurityAnswer, isValidSecurityQuestion, normalizeSecurityAnswer } from '@/lib/security';
 import { renewalIso } from '@/lib/credits';
 
@@ -96,17 +97,8 @@ export async function POST(request: NextRequest) {
         });
 
         // Enforce concurrent-session cap for the user's library before auto-login
-        const lib = await prisma.library.findUnique({
-            where: { name: user.library },
-            select: { maxConcurrentSessions: true },
-        });
-        const cap = lib?.maxConcurrentSessions ?? 1;
-        const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
-        await prisma.activeSession.deleteMany({
-            where: { library: user.library, lastActivity: { lt: cutoff } },
-        });
-        const active = await prisma.activeSession.count({ where: { library: user.library } });
-        if (active >= cap) {
+        const jti = crypto.randomUUID();
+        if (!(await claimKioskSeat(user, jti))) {
             return NextResponse.json(
                 {
                     error: 'Library at capacity, try again later or contact library admin.',
@@ -115,11 +107,6 @@ export async function POST(request: NextRequest) {
                 { status: 409 }
             );
         }
-
-        const jti = crypto.randomUUID();
-        await prisma.activeSession.create({
-            data: { userId: user.id, library: user.library, jti },
-        });
 
         const loggedInUser = await prisma.user.update({
             where: { id: user.id },

@@ -116,6 +116,8 @@ Five axes, all keyed off the library `name` string (which **also** doubles as th
 
 When adding a library, follow [docs/adding-a-library.md](docs/adding-a-library.md) — there is a 7-step checklist; missing any step silently breaks one of the axes above.
 
+Home sign-in (off by default) is a sixth: `HOME_SIGNIN_<SLUG>` and `CARD_SYSTEM_<SLUG>`. See [ai/ARCHITECTURE.md](ai/ARCHITECTURE.md) §2.5. New patron routes must be added to `PATRON_PATHS` in `src/lib/homeAccess.ts` to work from home.
+
 ### Slug helpers
 
 Always use `src/lib/library.ts` — never hand-roll the slug regex. The same rule must produce the same slug across NanoGPT keys, URL slugs, cookie values, and guest usernames.

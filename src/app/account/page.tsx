@@ -54,10 +54,10 @@ interface UsageData {
 }
 
 export default function AccountPage() {
-    const { user, token, isLoading } = useAuth();
+    const { user, token, logout, isLoading } = useAuth();
     const router = useRouter();
 
-    const [tab, setTab] = useState<AccountTab>('password');
+    const [tab, setTab] = useState<AccountTab>();
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -80,6 +80,10 @@ export default function AccountPage() {
         }
     }, [user, isLoading, router]);
 
+    // A cardholder has no password here: the library checks the card.
+    const cardholder = user?.cardholder === true;
+    const shownTab = tab ?? (cardholder ? 'usage' : 'password');
+
     const loadUsage = useCallback(async () => {
         if (!token) return;
         setUsageLoading(true);
@@ -94,8 +98,8 @@ export default function AccountPage() {
     }, [token]);
 
     useEffect(() => {
-        if (tab === 'usage' && !usage) loadUsage();
-    }, [tab, usage, loadUsage]);
+        if (shownTab === 'usage' && !usage) loadUsage();
+    }, [shownTab, usage, loadUsage]);
 
     const handleChangePassword = async (e: FormEvent) => {
         e.preventDefault();
@@ -147,9 +151,8 @@ export default function AccountPage() {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Deletion failed');
-            // Account deleted — clear local state and go to login
-            localStorage.removeItem('kiosk_token');
-            router.push('/');
+            // Sign out fully. Clearing only the stored token left this tab signed in.
+            await logout();
         } catch (err) {
             setDeleteError(err instanceof Error ? err.message : 'Deletion failed');
         } finally {
@@ -159,7 +162,7 @@ export default function AccountPage() {
 
     if (isLoading || !user || user.role === 'GUEST') return null;
 
-    const deleteReady = Boolean(deletePassword && deleteAnswer && deleteConfirmation.trim().toLowerCase() === 'delete my account');
+    const deleteReady = Boolean((cardholder || (deletePassword && deleteAnswer)) && deleteConfirmation.trim().toLowerCase() === 'delete my account');
 
     return (
         <div className="page-container" style={{ overflow: 'auto' }}>
@@ -167,7 +170,7 @@ export default function AccountPage() {
 
             <main className="lk-page">
                 <div>
-                    <h1 className="lk-title">{user.username}</h1>
+                    <h1 className="lk-title">{cardholder ? 'Your library card' : user.username}</h1>
                     <div className="lk-page__meta">
                         <span>{ROLE_NAMES[user.role] ?? user.role}</span>
                         <span aria-hidden="true">·</span>
@@ -178,16 +181,16 @@ export default function AccountPage() {
 
                 <Tabs<AccountTab>
                     label="Account settings"
-                    value={tab}
+                    value={shownTab}
                     onChange={setTab}
                     items={[
-                        { id: 'password', label: 'Change password' },
+                        ...(cardholder ? [] : [{ id: 'password' as const, label: 'Change password' }]),
                         { id: 'usage', label: 'Credits used' },
-                        { id: 'delete', label: 'Delete account' },
+                        { id: 'delete', label: cardholder ? 'Delete my work' : 'Delete account' },
                     ]}
                 />
 
-                {tab === 'password' && (
+                {shownTab === 'password' && (
                     <section id="panel-password" role="tabpanel" aria-labelledby="tab-password" className="lk-page__narrow">
                         <form className="lk-form" onSubmit={handleChangePassword}>
                             {pwError && <Notice tone="danger" title="Your password did not change">{pwError}</Notice>}
@@ -233,14 +236,15 @@ export default function AccountPage() {
                     </section>
                 )}
 
-                {tab === 'delete' && (
+                {shownTab === 'delete' && (
                     <section id="panel-delete" role="tabpanel" aria-labelledby="tab-delete" className="lk-page__narrow">
                         <form className="lk-form" onSubmit={handleDeleteAccount}>
                             <Notice tone="danger" title="This cannot be undone">
                                 Your chats, your usage history and everything you made are deleted for good.
+                                {cardholder && ' Your library card still works here. We keep a scrambled form of its number and this week’s credits.'}
                             </Notice>
-                            {deleteError && <Notice tone="danger" title="Your account was not deleted">{deleteError}</Notice>}
-                            <TextField
+                            {deleteError && <Notice tone="danger" title={cardholder ? 'Your work was not deleted' : 'Your account was not deleted'}>{deleteError}</Notice>}
+                            {!cardholder && <TextField
                                 id="del-pw"
                                 label="Current password"
                                 type="password"
@@ -248,8 +252,8 @@ export default function AccountPage() {
                                 onChange={(e) => setDeletePassword(e.target.value)}
                                 required
                                 autoComplete="current-password"
-                            />
-                            <TextField
+                            />}
+                            {!cardholder && <TextField
                                 id="del-answer"
                                 label="Your security answer"
                                 type="text"
@@ -257,7 +261,7 @@ export default function AccountPage() {
                                 onChange={(e) => setDeleteAnswer(e.target.value)}
                                 required
                                 autoComplete="off"
-                            />
+                            />}
                             <TextField
                                 id="del-confirm"
                                 label="Type “delete my account” to confirm"
@@ -268,13 +272,13 @@ export default function AccountPage() {
                                 autoComplete="off"
                             />
                             <Button variant="danger" type="submit" disabled={deleteLoading || !deleteReady}>
-                                {deleteLoading ? 'Deleting…' : 'Delete my account'}
+                                {deleteLoading ? 'Deleting…' : cardholder ? 'Delete my work' : 'Delete my account'}
                             </Button>
                         </form>
                     </section>
                 )}
 
-                {tab === 'usage' && (
+                {shownTab === 'usage' && (
                     <section id="panel-usage" role="tabpanel" aria-labelledby="tab-usage" className="lk-form">
                         {usageLoading && !usage ? (
                             <Spinner label="Loading your credit use…" />
