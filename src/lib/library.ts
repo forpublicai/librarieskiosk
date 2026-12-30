@@ -17,7 +17,7 @@ export function libraryNameToSlug(name: string): string {
         .replace(/^_|_$/g, '');
 }
 
-/** Lowercase variant used in URLs and the `kiosk_library` cookie value. */
+/** Lowercase variant used in URLs and the signed device cookie. */
 export function libraryNameToUrlSlug(name: string): string {
     return libraryNameToSlug(name).toLowerCase();
 }
@@ -32,5 +32,5 @@ export function guestUsernameForLibrary(name: string): string {
     return `guest_${libraryNameToUrlSlug(name)}`;
 }
 
-/** Cookie name set by the `/l/[slug]` bootstrap route. */
+/** Legacy unsigned cookie, cleared at bootstrap. */
 export const KIOSK_LIBRARY_COOKIE = 'kiosk_library';

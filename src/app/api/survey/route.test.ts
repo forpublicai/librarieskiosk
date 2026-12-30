@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createKioskAccessCookieValue } from '@/lib/kioskAccess';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
 
 vi.mock('server-only', () => ({}));
 const create = vi.hoisted(() => vi.fn());
+const findMany = vi.hoisted(() => vi.fn());
 const findUnique = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/db', () => ({ prisma: { surveyResponse: { create }, library: { findUnique } } }));
+vi.mock('@/lib/db', () => ({ prisma: { surveyResponse: { create }, library: { findUnique, findMany } } }));
 
 import { POST } from './route';
 
@@ -18,6 +20,8 @@ describe('POST /api/survey', () => {
         vi.restoreAllMocks();
         create.mockReset().mockResolvedValue({});
         vi.stubEnv('JWT_SECRET', 'survey-test-only');
+        vi.stubEnv('KIOSK_ACCESS_TOKEN', '');
+        findMany.mockResolvedValue([{ name: 'Pottsboro, TX' }, { name: 'Salem City, UT' }]);
         findUnique.mockReset().mockImplementation(({ where }) =>
             ['Pottsboro, TX', 'Salem City, UT'].includes(where.name) ? where : null
         );
@@ -42,6 +46,22 @@ describe('POST /api/survey', () => {
     ])('stores %s', async (_case, libraryName, visit, stored) => {
         const response = await withSurveyLibrary(new NextResponse(), 'Pottsboro, TX', 'kiosk');
         await withSurveyLibrary(response, visit);
+        const cookie = response.cookies.getAll().map(c => c.name + '=' + c.value).join('; ');
+        expect((await post(JSON.stringify({ trigger: 'exit', usedBefore: true, libraryName }), cookie)).status).toBe(201);
+        expect(create.mock.calls[0][0].data.libraryName).toBe(stored);
+    });
+
+    it.each([
+        ['the signed visit first', 'Salem City, UT', 'pottsboro_tx', 'Salem City, UT'],
+        ['the signed kiosk without a visit', undefined, 'pottsboro_tx', 'Pottsboro, TX'],
+        ['the signed kiosk for the legacy guest', 'Guest', 'pottsboro_tx', 'Pottsboro, TX'],
+        ['no library for an unknown name', 'Sam, room 4', 'nowhere', null],
+        ['no previous kiosk after a bare start', undefined, undefined, null],
+    ])('stores %s with a signed access cookie', async (_case, libraryName, slug, stored) => {
+        const response = await withSurveyLibrary(new NextResponse(), 'Salem City, UT', 'kiosk');
+        await withSurveyLibrary(response, 'Salem City, UT');
+        response.cookies.set('kiosk_access', await createKioskAccessCookieValue('', new Date(), slug));
+        response.cookies.set('kiosk_library', 'salem_city_ut');
         const cookie = response.cookies.getAll().map(c => c.name + '=' + c.value).join('; ');
         expect((await post(JSON.stringify({ trigger: 'exit', usedBefore: true, libraryName }), cookie)).status).toBe(201);
         expect(create.mock.calls[0][0].data.libraryName).toBe(stored);

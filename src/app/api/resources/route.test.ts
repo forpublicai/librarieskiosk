@@ -33,6 +33,8 @@ vi.mock('@/lib/db', () => ({
     },
 }));
 
+vi.mock('server-only', () => ({}));
+import { createKioskAccessCookieValue } from '@/lib/kioskAccess';
 import { signToken, type TokenPayload } from '@/lib/auth';
 import { GET, PUT } from './route';
 
@@ -50,10 +52,11 @@ const put = async (body: unknown, userId?: string, claims?: Partial<TokenPayload
     }));
 const get = async (cookie?: string, auth: Record<string, string> = {}) =>
     (await GET(new NextRequest('https://kiosk.test/api/resources', {
-        headers: { ...auth, ...(cookie ? { Cookie: `kiosk_library=${cookie}` } : {}) },
+        headers: { ...auth, ...(cookie ? { Cookie: `kiosk_access=${await createKioskAccessCookieValue('', new Date(), cookie)}; kiosk_library=pottsboro_tx` } : {}) },
     }))).json();
 
 beforeEach(() => {
+    vi.stubEnv('KIOSK_ACCESS_TOKEN', '');
     db.users = [
         { id: 'admin', role: 'ADMIN', status: 'APPROVED', library: 'Pottsboro, TX' },
         { id: 'patron', role: 'PATRON', status: 'APPROVED', library: 'Pottsboro, TX' },

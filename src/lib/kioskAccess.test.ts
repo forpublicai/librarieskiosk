@@ -8,6 +8,8 @@ import {
 
 vi.mock('server-only', () => ({}));
 
+vi.stubEnv('JWT_SECRET', 'unit-test-signing-key');
+
 const TOKEN = 'test-kiosk-access-token';
 const NOW = new Date('2026-10-07T12:00:00.000Z');
 
@@ -29,6 +31,19 @@ describe('isValidKioskAccessCookie', () => {
     it('rejects the old cookie after the token is rotated', async () => {
         const value = await createKioskAccessCookieValue(TOKEN, NOW);
         expect(await isValidKioskAccessCookie(value, 'rotated-token', NOW)).toBe(false);
+    });
+
+    it('accepts only unscoped, unexpired cookies from the previous signing format', async () => {
+        const legacy = (slug?: string) => new SignJWT({ slug })
+            .setProtectedHeader({ alg: 'HS256' })
+            .setAudience('kiosk_access')
+            .setExpirationTime(Math.floor(NOW.getTime() / 1000) + 60)
+            .sign(new TextEncoder().encode(`kiosk_access:v1:${TOKEN}`));
+        const value = await legacy();
+        expect(await isValidKioskAccessCookie(value, TOKEN, NOW)).toBe(true);
+        expect(await isValidKioskAccessCookie(value, '', NOW)).toBe(false);
+        expect(await isValidKioskAccessCookie(value, TOKEN, new Date(+NOW + 60000))).toBe(false);
+        expect(await isValidKioskAccessCookie(await legacy('pottsboro_tx'), TOKEN, NOW)).toBe(false);
     });
 
     it('rejects the cookie once the 8h window has passed', async () => {

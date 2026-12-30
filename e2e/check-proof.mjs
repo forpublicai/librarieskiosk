@@ -42,8 +42,8 @@ if (basename(file) === 'planted.json') {
             console.error(`FAIL ${test.title}: ${result?.status}`, result?.error?.message ?? '');
         }
     }
-    if (exit !== '0' || passed !== tests.length || passed !== 28 || !tests.some(test => test.title === gate)) {
-        console.error(`Expected 28 Chromium passes including the gate, got ${passed}`);
+    if (exit !== '0' || passed !== tests.length || passed !== 34 || !tests.some(test => test.title === gate)) {
+        console.error(`Expected 34 Chromium passes including the gate, got ${passed}`);
         process.exit(1);
     }
 }

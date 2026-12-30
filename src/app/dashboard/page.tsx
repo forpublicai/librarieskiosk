@@ -54,7 +54,7 @@ export default function DashboardPage() {
                     <h1 className="lk-title">Your account is waiting for approval</h1>
                     <p>
                         The <strong>{user.library}</strong> library administrator must approve your account first.
-                        Please ask a librarian, or come back later.
+                        Please ask a librarian, then sign out and sign back in after approval.
                     </p>
                     <Button variant="primary" icon="signout" onClick={logout}>Sign out</Button>
                 </div>

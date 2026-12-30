@@ -3,7 +3,8 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { isAuthResult, requireAdmin, requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { KIOSK_LIBRARY_COOKIE, libraryNameToSlug, normalizeSlug } from '@/lib/library';
+import { kioskSlug } from '@/lib/kioskAccess';
+import { libraryForSlug } from '@/lib/kioskLibrary';
 import { cleanLinks, parseLibraryResources } from '@/lib/libraryResources';
 
 /** The signed-in account's library, or else the library this kiosk is set up for. */
@@ -18,10 +19,7 @@ async function libraryToShow(request: NextRequest): Promise<string | undefined> 
             return account?.library;
         }
     }
-    const slug = normalizeSlug(request.cookies.get(KIOSK_LIBRARY_COOKIE)?.value ?? '');
-    if (!slug) return undefined;
-    const libraries = await prisma.library.findMany({ select: { name: true } });
-    return libraries.find(({ name }) => libraryNameToSlug(name) === slug)?.name;
+    return libraryForSlug(await kioskSlug(request.cookies));
 }
 
 // GET /api/resources: what the Resources page shows. Patrons can open that page

@@ -37,7 +37,7 @@ src/
       account/usage|delete  Patron self-service
       admin/                Library-admin endpoints
         superadmin/overview Cross-library super-admin endpoints
-    l/[slug]/route.ts       Kiosk bootstrap — sets `kiosk_library` cookie
+    l/[slug]/route.ts       Kiosk bootstrap — validates the library and clears the legacy cookie
     chat|code|image|music|video|account|signup|forgot-password|getting-started|resources|faqs|admin|dashboard
     layout.tsx              AuthProvider + ThemeToggle wrapper
     globals.css             Design system (theme variables, components)
@@ -110,9 +110,9 @@ Five axes, all keyed off the library `name` string (which **also** doubles as th
 
 1. **Users** — `User.library` is a string, not an FK. Must match `Library.name` exactly (whitespace, punctuation, casing). Mismatch silently breaks capacity checks.
 2. **Credit pool** — `Library.weeklyPool` / `poolRemaining`.
-3. **Concurrent sessions** — `Library.maxConcurrentSessions` (default 1). Checked on login & signup. Admins/super-admins/guests bypass.
+3. **Concurrent sessions** — `Library.maxConcurrentSessions` (default 1). Checked under a library row lock at approved patron login. Pending users take no seat. Admins/super-admins/guests bypass.
 4. **NanoGPT billing** — `getNanogptKey(library)` resolves `NANOGPT_API_KEY_<SLUG>` env var; falls back to `NANOGPT_API_KEY`. Slug rule: uppercase, non-alphanumerics → `_`, trim `_`.
-5. **Guest accounts** — `guest_<slug>` users, one per library, isolated 100-credit pool. Resolved by `kiosk_library` cookie set by `/l/[slug]` bootstrap. Vanilla URL falls back to legacy shared `guest` user.
+5. **Guest accounts** — `guest_<slug>` users, one per library, isolated 100-credit pool. Resolved by the signed `kiosk_access` slug from the start URL. Vanilla URL falls back to legacy shared `guest` user.
 
 When adding a library, follow [docs/adding-a-library.md](docs/adding-a-library.md) — there is a 7-step checklist; missing any step silently breaks one of the axes above.
 
@@ -126,7 +126,7 @@ Always use `src/lib/library.ts` — never hand-roll the slug regex. The same rul
 | `libraryNameToUrlSlug(name)` | Lowercase URL/cookie slug | `"Pottsboro, TX"` → `"pottsboro_tx"` |
 | `normalizeSlug(slug)` | Sanitize untrusted input | normalises any case |
 | `guestUsernameForLibrary(name)` | Per-library guest username | `"guest_pottsboro_tx"` |
-| `KIOSK_LIBRARY_COOKIE` | Cookie name (`kiosk_library`) | — |
+| `KIOSK_LIBRARY_COOKIE` | Legacy cookie (`kiosk_library`), cleared only | — |
 
 ### R2 / media persistence
 
@@ -189,7 +189,7 @@ npm run dev
 
 ### Running the kiosk gate locally
 
-If `KIOSK_ACCESS_TOKEN` is set, the middleware blocks bare URLs. To unlock a browser session, hit `/?access=<token>` once (or `/l/<slug>?access=<token>` to also set the library cookie). The token is cached in a cookie for 8h.
+If `KIOSK_ACCESS_TOKEN` is set, the middleware blocks bare URLs. To unlock a browser session, hit `/?access=<token>` once (or `/l/<slug>?access=<token>` to scope the kiosk to a library). The signed cookie lasts 8h. Optional `KIOSK_LIBRARY_TOKENS` adds per-library tokens. Production and Vercel need at least one configured token.
 
 ## Adding a feature: pre-flight checklist
 

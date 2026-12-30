@@ -4,8 +4,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { limitSubmission } from '@/lib/submissionLimit';
 import { prisma } from '@/lib/db';
-import { hashPassword, signToken, SESSION_IDLE_MS } from '@/lib/auth';
+import { hashPassword, signToken } from '@/lib/auth';
 import { hashSecurityAnswer, isValidSecurityQuestion, normalizeSecurityAnswer } from '@/lib/security';
+import { kioskSlug } from '@/lib/kioskAccess';
+import { libraryForSlug } from '@/lib/kioskLibrary';
 import { renewalIso } from '@/lib/credits';
 
 export async function POST(request: NextRequest) {
@@ -65,8 +67,11 @@ export async function POST(request: NextRequest) {
 
         // Validate library
         const trimmedLibrary = library.trim();
-        const ALLOWED_LIBRARIES = ['Pottsboro, TX', 'Salem City, UT', 'Public AI', 'Tremonton, UT', 'Sussex County, NJ', 'Osterville, MA', 'Salt Lake City, UT', 'Grapevine, TX', 'Adams Public Library, IN', 'Jessamine County, KY', 'Fort Worth, TX'];
-        if (!ALLOWED_LIBRARIES.includes(trimmedLibrary)) {
+        const slug = await kioskSlug(request.cookies);
+        if (slug && await libraryForSlug(slug) !== trimmedLibrary) {
+            return NextResponse.json({ error: 'Please use this kiosk’s library.' }, { status: 403 });
+        }
+        if (!slug && !await prisma.library.findUnique({ where: { name: trimmedLibrary } })) {
             return NextResponse.json(
                 { error: 'Please select a valid library' },
                 { status: 400 }
@@ -88,7 +93,7 @@ export async function POST(request: NextRequest) {
         }
 
         // Create user
-        const user = await prisma.user.create({
+        const loggedInUser = await prisma.user.create({
             data: {
                 username: trimmedUsername,
                 passwordHash: hashPassword(password),
@@ -97,39 +102,7 @@ export async function POST(request: NextRequest) {
                 credits: 100,
                 securityQuestion,
                 securityAnswerHash: hashSecurityAnswer(securityAnswer),
-            },
-        });
-
-        // Enforce concurrent-session cap for the user's library before auto-login
-        const lib = await prisma.library.findUnique({
-            where: { name: user.library },
-            select: { maxConcurrentSessions: true },
-        });
-        const cap = lib?.maxConcurrentSessions ?? 1;
-        const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
-        await prisma.activeSession.deleteMany({
-            where: { library: user.library, lastActivity: { lt: cutoff } },
-        });
-        const active = await prisma.activeSession.count({ where: { library: user.library } });
-        if (active >= cap) {
-            return NextResponse.json(
-                {
-                    error: 'Library at capacity, try again later or contact library admin.',
-                    code: 'LIBRARY_AT_CAPACITY',
-                },
-                { status: 409 }
-            );
-        }
-
-        const jti = crypto.randomUUID();
-        await prisma.activeSession.create({
-            data: { userId: user.id, library: user.library, jti },
-        });
-
-        const loggedInUser = await prisma.user.update({
-            where: { id: user.id },
-            data: {
-                loginCount: { increment: 1 },
+                loginCount: 1,
                 lastLoginAt: new Date(),
             },
             select: {
@@ -149,7 +122,6 @@ export async function POST(request: NextRequest) {
             username: loggedInUser.username,
             role: loggedInUser.role,
             library: loggedInUser.library,
-            jti,
         });
 
         const response = NextResponse.json({
