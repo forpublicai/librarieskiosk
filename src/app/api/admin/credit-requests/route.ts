@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAuthResult } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { resetLibraryPoolIfNeeded } from '@/lib/credits';
+import { PoolTransferError, transferPoolCredits } from '@/lib/credits';
 
 // GET /api/admin/credit-requests — list pending requests for admin's library
 export async function GET(request: NextRequest) {
@@ -75,29 +75,23 @@ export async function PATCH(request: NextRequest) {
             return NextResponse.json({ error: 'Cannot manage requests from another library' }, { status: 403 });
         }
 
-        const updated = await prisma.creditRequest.update({
-            where: { id: requestId },
-            data: { status: action },
-        });
-
-        // If approved, transfer credits from pool
-        if (action === 'APPROVED') {
-            const library = await resetLibraryPoolIfNeeded(admin.library);
-
-            if (library && library.poolRemaining >= creditReq.amount) {
-                await prisma.library.update({
-                    where: { name: admin.library },
-                    data: { poolRemaining: { decrement: creditReq.amount } },
-                });
-                await prisma.user.update({
-                    where: { id: creditReq.userId },
-                    data: { credits: { increment: creditReq.amount } },
-                });
+        const updated = await prisma.$transaction(async (tx) => {
+            const [claimed] = await tx.creditRequest.updateManyAndReturn({
+                where: { id: requestId, status: 'PENDING', userId: creditReq.userId },
+                data: { status: action },
+            });
+            if (!claimed) throw new PoolTransferError('This request has already been handled.', 409);
+            if (action === 'APPROVED') {
+                await transferPoolCredits(tx, admin.library, claimed.userId, claimed.amount);
             }
-        }
+            return claimed;
+        });
 
         return NextResponse.json({ request: updated });
     } catch (error) {
+        if (error instanceof PoolTransferError) {
+            return NextResponse.json({ error: error.message }, { status: error.status });
+        }
         console.error('Handle credit request error:', error);
         return NextResponse.json({ error: 'Failed to handle request' }, { status: 500 });
     }

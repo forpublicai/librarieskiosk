@@ -65,6 +65,15 @@ describe('refundCredits', () => {
 });
 
 describe('settleCreditHold', () => {
+    it('removes only the claimed guest hold and still refunds it', async () => {
+        mocks.tx.$queryRawUnsafe.mockResolvedValueOnce([{ userId: 'guest', heldCredits: 10, guest: true }]);
+        await settleCreditHold('hold', 'refund');
+        expect(mocks.tx.$executeRawUnsafe.mock.calls[0]).toEqual(['DELETE FROM "MediaSession" WHERE "id" = $1', 'hold']);
+        expect(mocks.tx.$executeRawUnsafe.mock.calls[1]).toEqual([
+            expect.stringContaining('UPDATE "User"'), 'guest', expect.any(Date), 10,
+        ]);
+    });
+
     it('burn: claims the hold and clears heldCredits without touching User.credits', async () => {
         mocks.tx.$queryRawUnsafe.mockResolvedValueOnce([
             { heldCredits: 25, userId: 'user_1' },

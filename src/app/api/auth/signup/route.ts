@@ -1,6 +1,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { withSurveyLibrary } from '@/lib/surveyLibrary';
+import { limitSubmission } from '@/lib/submissionLimit';
 import { prisma } from '@/lib/db';
 import { hashPassword, signToken, SESSION_IDLE_MS } from '@/lib/auth';
 import { hashSecurityAnswer, isValidSecurityQuestion, normalizeSecurityAnswer } from '@/lib/security';
@@ -71,7 +73,10 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Check if username already exists
+        const limited = limitSubmission(request, 'signup');
+        if (limited) return limited;
+
+        // Keep the actionable conflict message so patrons can choose another name.
         const existing = await prisma.user.findUnique({
             where: { username: trimmedUsername },
         });
@@ -147,7 +152,7 @@ export async function POST(request: NextRequest) {
             jti,
         });
 
-        return NextResponse.json({
+        const response = NextResponse.json({
             token,
             user: {
                 id: loggedInUser.id,
@@ -159,6 +164,7 @@ export async function POST(request: NextRequest) {
                 creditsRenewAt: renewalIso(loggedInUser.creditsResetAt),
             },
         }, { status: 201 });
+        return await withSurveyLibrary(response, loggedInUser.library);
     } catch (error) {
         console.error('Signup error:', error);
         return NextResponse.json(

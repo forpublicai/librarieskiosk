@@ -63,12 +63,13 @@ export async function POST(request: NextRequest) {
         );
 
         let mediaSessionId: string | null = null;
-        if (isR2Enabled() && result.runId) {
+        if ((!isGuest || isR2Enabled()) && result.runId) {
             const pending = await createPendingVideoSession({
                 userId: authResult.user.userId,
-                prompt,
+                prompt: isGuest ? '' : prompt,
                 runId: result.runId,
                 heldCredits: creditCost,
+                storageProvider: isR2Enabled() ? 'R2' : 'NANOGPT',
             });
             mediaSessionId = pending.mediaSessionId;
         }

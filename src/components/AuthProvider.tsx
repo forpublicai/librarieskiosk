@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useRouter } from 'next/navigation';
 import IdleWarning from '@/components/IdleWarning';
 import { useIdleSession } from '@/hooks/useIdleSession';
+import { clearCachedMediaUrls } from '@/lib/mediaClient';
 import { clearAllGuestState } from '@/lib/guestSession';
 import { guideTierKey, LEGACY_GUIDE_TIER_KEY } from '@/lib/guideConstants';
 import { LAST_ACTIVITY_KEY, recordActivity } from '@/lib/idleSession';
@@ -47,6 +48,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setToken(null);
         clearAllGuestState();
+        clearCachedMediaUrls();
         router.push('/');
     }, [router]);
 
@@ -67,16 +69,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [token, clearTab]);
 
     const logout = useCallback(async () => {
-        // If guest user, clean up ephemeral session data. Fire-and-forget —
-        // not user-facing, no race with subsequent login.
-        if (user?.role === 'GUEST' && token) {
-            fetch('/api/auth/cleanup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token }),
-            }).catch((e) => console.error('Cleanup failed:', e));
-        }
-
         // Release the server-side ActiveSession slot. Must complete before the
         // next user can log in under a library at concurrent-session capacity,
         // otherwise the new login races against the stale row and 409s. Short

@@ -1,9 +1,12 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { withSurveyLibrary } from '@/lib/surveyLibrary';
+
+vi.mock('server-only', () => ({}));
 const create = vi.hoisted(() => vi.fn());
-const findMany = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/db', () => ({ prisma: { surveyResponse: { create }, library: { findMany } } }));
+const findUnique = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/db', () => ({ prisma: { surveyResponse: { create }, library: { findUnique } } }));
 
 import { POST } from './route';
 
@@ -14,7 +17,10 @@ describe('POST /api/survey', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
         create.mockReset().mockResolvedValue({});
-        findMany.mockReset().mockResolvedValue([{ name: 'Pottsboro, TX' }, { name: 'Salem City, UT' }]);
+        vi.stubEnv('JWT_SECRET', 'survey-test-only');
+        findUnique.mockReset().mockImplementation(({ where }) =>
+            ['Pottsboro, TX', 'Salem City, UT'].includes(where.name) ? where : null
+        );
     });
 
     it('stores the answers with the time cut to the hour', async () => {
@@ -29,13 +35,39 @@ describe('POST /api/survey', () => {
     });
 
     it.each([
-        ['the session library first', 'Salem City, UT', 'kiosk_library=pottsboro_tx', 'Salem City, UT'],
-        ['the kiosk library when nobody was signed in', undefined, 'kiosk_library=pottsboro_tx', 'Pottsboro, TX'],
-        ['the kiosk library for the legacy guest', 'Guest', 'kiosk_library=pottsboro_tx', 'Pottsboro, TX'],
-        ['no library for an unknown name', 'Sam, room 4', 'kiosk_library=nowhere', null],
-    ])('stores %s', async (_case, libraryName, cookie, stored) => {
+        ['the session library first', 'Salem City, UT', 'Salem City, UT', 'Salem City, UT'],
+        ['the kiosk library when nobody was signed in', undefined, 'Salem City, UT', 'Pottsboro, TX'],
+        ['the kiosk library for the legacy guest', 'Guest', 'Guest', 'Pottsboro, TX'],
+        ['the kiosk library for a mismatched name', 'Salem City, UT', 'Pottsboro, TX', 'Pottsboro, TX'],
+    ])('stores %s', async (_case, libraryName, visit, stored) => {
+        const response = await withSurveyLibrary(new NextResponse(), 'Pottsboro, TX', 'kiosk');
+        await withSurveyLibrary(response, visit);
+        const cookie = response.cookies.getAll().map(c => c.name + '=' + c.value).join('; ');
         expect((await post(JSON.stringify({ trigger: 'exit', usedBefore: true, libraryName }), cookie)).status).toBe(201);
         expect(create.mock.calls[0][0].data.libraryName).toBe(stored);
+    });
+
+    it('ignores unsigned names and invalid cookies', async () => {
+        await post(JSON.stringify({ trigger: 'button', usedBefore: true, libraryName: 'Salem City, UT' }),
+            'kiosk_library=pottsboro_tx; survey_kiosk=invalid');
+        expect(create.mock.calls[0][0].data.libraryName).toBeNull();
+    });
+
+    it('limits bursts but allows submissions after a minute', async () => {
+        vi.useFakeTimers();
+        try {
+            const submit = () => POST(new NextRequest('https://example.test/api/survey', {
+                method: 'POST', headers: { 'x-vercel-forwarded-for': '192.0.2.1' },
+                body: JSON.stringify({ trigger: 'button', usedBefore: true }),
+            }));
+            for (let i = 0; i < 20; i++) expect((await submit()).status).toBe(201);
+            expect((await submit()).status).toBe(429);
+            expect(create).toHaveBeenCalledTimes(20);
+            vi.advanceTimersByTime(60_000);
+            expect((await submit()).status).toBe(201);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('rejects bad input without a write', async () => {

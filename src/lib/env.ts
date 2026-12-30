@@ -34,7 +34,6 @@ export interface R2Env {
     secretAccessKey: string;
     signedUrlTtlSeconds: number;
     maxUploadBytes: number;
-    publicBaseUrl?: string;
 }
 
 let cached: R2Env | null = null;
@@ -95,10 +94,14 @@ export function getR2Env(): R2Env {
         // for users who leave a kiosk tab open. Override via env for stricter
         // policies.
         signedUrlTtlSeconds: readNumber('R2_SIGNED_URL_TTL_SECONDS', 86400),
-        maxUploadBytes: readNumber('R2_MAX_UPLOAD_BYTES', 100 * 1024 * 1024),
-        publicBaseUrl: process.env.R2_PUBLIC_BASE_URL || undefined,
+        maxUploadBytes: getMaxUploadBytes(),
     };
     return cached;
+}
+
+// Downloads from the provider also work without an R2 account.
+export function getMaxUploadBytes(): number {
+    return readNumber('R2_MAX_UPLOAD_BYTES', 100 * 1024 * 1024);
 }
 
 export function getDownloadProxyAllowedHosts(): Set<string> {

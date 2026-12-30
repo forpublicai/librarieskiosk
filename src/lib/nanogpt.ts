@@ -68,29 +68,54 @@ async function sleep(ms: number) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchWithRetry(
-    url: string,
-    options: RequestInit,
-    retries = MAX_RETRIES
-): Promise<Response> {
-    for (let attempt = 0; attempt <= retries; attempt++) {
-        try {
-            const response = await fetch(url, options);
-            // Don't retry on 4xx client errors (except 429)
-            if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 429)) {
-                return response;
-            }
-            if (attempt < retries) {
-                await sleep(RETRY_DELAY_MS * Math.pow(2, attempt));
-            } else {
-                return response;
-            }
-        } catch (error) {
-            if (attempt === retries) throw error;
-            await sleep(RETRY_DELAY_MS * Math.pow(2, attempt));
-        }
+export class ProviderError extends Error {
+    constructor(message: string, readonly unavailable = false) {
+        super(message);
     }
-    throw new Error('Max retries exceeded');
+}
+
+function failed(message: string, detail: unknown, status?: number): ProviderError {
+    console.error('NanoGPT request failed', status, detail);
+    const unavailable = status === 429 || (status ?? 0) >= 500 ||
+        (typeof detail === 'string' && detail.includes('server_error'));
+    return new ProviderError(message, unavailable);
+}
+
+// A refused connection never sent the request. After a POST may have
+// reached the provider, only read-only status polls are safe to replay.
+async function providerFetch(url: string, options: RequestInit): Promise<Response> {
+    const polling = options.method === 'GET';
+    for (let attempt = 0; ; attempt++) {
+        let response: Response | undefined;
+        try {
+            response = await fetch(url, options);
+        } catch (error) {
+            const cause = error instanceof Error ? error.cause as NodeJS.ErrnoException | undefined : undefined;
+            if (attempt === MAX_RETRIES || (!polling && cause?.code !== 'ECONNREFUSED')) {
+                throw failed('The service could not be reached. Please try again later.', error);
+            }
+        }
+        if (response?.ok) return response;
+        if (response) {
+            const status = response.status;
+            const detail = await response.text().catch(() => 'Could not read error');
+            if (!polling || attempt === MAX_RETRIES || (status < 500 && status !== 429)) {
+                const message = status === 400
+                    ? 'Prompt declined. Please try a different prompt.'
+                    : 'The service could not complete your request. Please try again later.';
+                throw failed(message, detail, status);
+            }
+        }
+        await sleep(RETRY_DELAY_MS * 2 ** attempt);
+    }
+}
+
+async function providerJson(response: Response) {
+    try {
+        return await response.json();
+    } catch (error) {
+        throw failed('The service returned an unreadable response. Please try again later.', error);
+    }
 }
 
 // ---------------------
@@ -105,7 +130,7 @@ export async function chatComplete(
     const body: Record<string, unknown> = { model, messages, stream: false };
     if (options?.maxTokens != null) body.max_tokens = options.maxTokens;
 
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/v1/chat/completions`,
         {
             method: 'POST',
@@ -117,12 +142,7 @@ export async function chatComplete(
         }
     );
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Chat API error ${response.status}: ${error}`);
-    }
-
-    const data = await response.json();
+    const data = await providerJson(response);
     return data.choices?.[0]?.message?.content ?? '';
 }
 
@@ -134,7 +154,7 @@ export async function chatStream(
     model: string,
     apiKey: string
 ): Promise<ReadableStream> {
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/v1/chat/completions`,
         {
             method: 'POST',
@@ -150,11 +170,6 @@ export async function chatStream(
             }),
         }
     );
-
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Chat API error ${response.status}: ${error}`);
-    }
 
     if (!response.body) {
         throw new Error('No response body from chat API');
@@ -176,7 +191,7 @@ export async function generateImage(
     model: string,
     apiKey: string
 ): Promise<ImageResult> {
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/v1/images/generations`,
         {
             method: 'POST',
@@ -194,12 +209,7 @@ export async function generateImage(
         }
     );
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Image API error ${response.status}: ${error}`);
-    }
-
-    const data = await response.json();
+    const data = await providerJson(response);
     return data.data?.[0] || {};
 }
 
@@ -218,7 +228,7 @@ export async function submitVideoGeneration(
     apiKey: string,
     duration: number = 5
 ): Promise<VideoSubmitResult> {
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/generate-video`,
         {
             method: 'POST',
@@ -240,12 +250,7 @@ export async function submitVideoGeneration(
         }
     );
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Video API error ${response.status}: ${error}`);
-    }
-
-    const data = await response.json();
+    const data = await providerJson(response);
     const normalizedRunId =
         data.runId ||
         data.id ||
@@ -255,7 +260,7 @@ export async function submitVideoGeneration(
         data.data?.requestId;
 
     if (!normalizedRunId) {
-        throw new Error(`Video API did not return a generation ID: ${JSON.stringify(data)}`);
+        throw failed('The video could not be started.', data);
     }
 
     return {
@@ -276,7 +281,7 @@ export async function pollVideoStatus(
     runId: string,
     apiKey: string
 ): Promise<VideoStatusResult> {
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/video/status?requestId=${encodeURIComponent(runId)}`,
         {
             method: 'GET',
@@ -286,23 +291,19 @@ export async function pollVideoStatus(
         }
     );
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Video status API error ${response.status}: ${error}`);
-    }
-
-    const result = await response.json();
+    const result = await providerJson(response);
     const data = result.data || result;
 
     const rawVideoUrl = data.output?.video?.url || data.videoUrl || result.videoUrl;
 
+    const problem = data.error || data.userFriendlyError || data.details || result.error;
+    if (problem) console.error('NanoGPT video status', problem);
     return {
         status: data.status || result.status || 'UNKNOWN',
         // Normalize provider-relative content paths to absolute URLs so the R2
         // finalize step (and the client fallback) can actually fetch the asset.
         videoUrl: resolveNanogptAssetUrl(rawVideoUrl),
-        error: data.error || data.userFriendlyError,
-        details: data.details,
+        error: problem ? 'Video generation failed. Please try again later.' : undefined,
     };
 }
 
@@ -353,7 +354,7 @@ async function pollTtsStatus(params: TtsStatusParams): Promise<MusicResult> {
             search.set('isApiRequest', String(params.isApiRequest));
         }
 
-        const response = await fetchWithRetry(
+        const response = await providerFetch(
             `${NANOGPT_BASE_URL}/api/tts/status?${search.toString()}`,
             {
                 method: 'GET',
@@ -363,12 +364,7 @@ async function pollTtsStatus(params: TtsStatusParams): Promise<MusicResult> {
             }
         );
 
-        if (!response.ok) {
-            const error = await response.text();
-            throw new Error(`TTS status API error ${response.status}: ${error}`);
-        }
-
-        const data = await response.json();
+        const data = await providerJson(response);
         const statusRaw = data.status || data.data?.status || '';
         const status = String(statusRaw).toLowerCase();
         const audioUrl = data.audioUrl || data.url || data.data?.audioUrl || data.data?.url;
@@ -378,7 +374,7 @@ async function pollTtsStatus(params: TtsStatusParams): Promise<MusicResult> {
         }
 
         if (status === 'error' || status === 'failed' || status === 'canceled') {
-            throw new Error(data.error || data.userFriendlyError || 'Music generation failed');
+            throw failed('Music generation failed. Please try again later.', data.error || data.userFriendlyError || data);
         }
 
         // Make one final check then stop if the next sleep would exceed the budget.
@@ -407,7 +403,7 @@ export async function generateMusic(
         throw new Error('Music input is required');
     }
 
-    const response = await fetchWithRetry(
+    const response = await providerFetch(
         `${NANOGPT_BASE_URL}/api/v1/audio/speech`,
         {
             method: 'POST',
@@ -427,15 +423,10 @@ export async function generateMusic(
         }
     );
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Music API error ${response.status}: ${error}`);
-    }
-
     const contentType = response.headers.get('content-type') || '';
 
     if (contentType.includes('application/json')) {
-        const data = await response.json();
+        const data = await providerJson(response);
         const directAudioUrl =
             data.audioUrl ||
             data.url ||
@@ -460,9 +451,11 @@ export async function generateMusic(
             });
         }
 
-        throw new Error(`Music API returned no audio URL: ${JSON.stringify(data)}`);
+        throw failed('No music was returned. Please try again later.', data);
     } else {
-        const buffer = await response.arrayBuffer();
+        const buffer = await response.arrayBuffer().catch(error => {
+            throw failed('The music could not be loaded. Please try again later.', error);
+        });
         return { audioBuffer: buffer, contentType };
     }
 }

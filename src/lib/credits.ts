@@ -1,5 +1,6 @@
 import 'server-only';
 
+import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from './db';
 import { getFixedWeeklyRenewalWindow, nextFixedWeeklyRenewAt } from './creditRenewalWindow';
 import { CREDIT_COSTS, calculateCredits } from './creditCosts';
@@ -92,7 +93,7 @@ async function resetDueUserRows(users: DueUser[], resetBoundary: Date): Promise<
     return results.reduce((total, result) => total + result.count, 0);
 }
 
-async function resetDueLibraryRows(libraries: DueLibrary[], resetBoundary: Date): Promise<number> {
+async function resetDueLibraryRows(libraries: DueLibrary[], resetBoundary: Date, db: Prisma.TransactionClient = prisma): Promise<number> {
     const byWeeklyPool: Record<string, string[]> = {};
 
     for (const library of libraries) {
@@ -102,7 +103,7 @@ async function resetDueLibraryRows(libraries: DueLibrary[], resetBoundary: Date)
     }
 
     const results = await Promise.all(Object.entries(byWeeklyPool).map(([weeklyPool, names]) => (
-        prisma.library.updateMany({
+        db.library.updateMany({
             where: {
                 name: { in: names },
                 poolResetAt: { lt: resetBoundary },
@@ -210,9 +211,11 @@ export async function settleCreditHold(
         // (UPDATE...RETURNING returns post-update values, so it can't read the
         // old heldCredits in a single statement.) Concurrent settlers block on
         // the lock; only one sees the WHERE match before the UPDATE clears it.
-        const claimed = await tx.$queryRawUnsafe<{ heldCredits: number; userId: string }[]>(
+        const claimed = await tx.$queryRawUnsafe<{ heldCredits: number; userId: string; guest: boolean; providerPending: boolean }[]>(
             `
-                SELECT "heldCredits", "userId"
+                SELECT "heldCredits", "userId",
+                       EXISTS (SELECT 1 FROM "User" WHERE "id" = "MediaSession"."userId" AND "role" = 'GUEST') AS guest,
+                       ("storageProvider" = 'NANOGPT' AND "storageStatus" = 'PENDING') AS "providerPending"
                 FROM "MediaSession"
                 WHERE "id" = $1 AND "heldCredits" IS NOT NULL
                 FOR UPDATE
@@ -223,7 +226,9 @@ export async function settleCreditHold(
         if (claimed.length === 0) return false;
 
         await tx.$executeRawUnsafe(
-            `UPDATE "MediaSession" SET "heldCredits" = NULL WHERE "id" = $1`,
+            claimed[0].guest || (outcome === 'refund' && claimed[0].providerPending)
+                ? `DELETE FROM "MediaSession" WHERE "id" = $1`
+                : `UPDATE "MediaSession" SET "heldCredits" = NULL WHERE "id" = $1`,
             mediaSessionId
         );
 
@@ -335,19 +340,49 @@ export async function resetAllDueUserCreditsIfNeeded(): Promise<number> {
     return resetDueUserRows(users, currentResetAt);
 }
 
-export async function resetLibraryPoolIfNeeded(libraryName: string) {
+export async function resetLibraryPoolIfNeeded(libraryName: string, db: Prisma.TransactionClient = prisma) {
     const { currentResetAt } = getFixedWeeklyRenewalWindow();
-    const library = await prisma.library.findUnique({
+    const library = await db.library.findUnique({
         where: { name: libraryName },
     });
     if (!library) return null;
 
     if (library.poolResetAt < currentResetAt) {
-        await resetDueLibraryRows([library], currentResetAt);
-        return prisma.library.findUnique({ where: { name: libraryName } });
+        await resetDueLibraryRows([library], currentResetAt, db);
+        return db.library.findUnique({ where: { name: libraryName } });
     }
 
     return library;
+}
+
+export class PoolTransferError extends Error {
+    constructor(message: string, readonly status: number) {
+        super(message);
+    }
+}
+
+// Throw on a failed debit so an approval in the same transaction rolls back.
+export async function transferPoolCredits(
+    tx: Prisma.TransactionClient, library: string, userId: string, amount: number, expectedPool?: number
+) {
+    const snapshot = await resetLibraryPoolIfNeeded(library, tx);
+    const [pool] = await tx.library.updateManyAndReturn({
+        where: { name: library, poolRemaining: { gte: amount, equals: expectedPool ?? snapshot?.poolRemaining } },
+        data: { poolRemaining: { decrement: amount } },
+        select: { poolRemaining: true, poolResetAt: true },
+    });
+    if (!pool) {
+        const current = await tx.library.findUnique({ where: { name: library } });
+        const available = current?.poolRemaining ?? 0;
+        if (available < amount) throw new PoolTransferError(`Insufficient pool credits. Available: ${available}`, 400);
+        throw new PoolTransferError('The pool changed. Check the balance and try again.', 409);
+    }
+    const user = await tx.user.update({
+        where: { id: userId, ...(library === 'System' ? {} : { library }) },
+        data: { credits: { increment: amount } },
+        select: { id: true, username: true, credits: true },
+    });
+    return { user, poolRemaining: pool.poolRemaining, poolRenewAt: renewalIso(pool.poolResetAt) };
 }
 
 export async function resetLibrariesPoolsIfNeeded(libraryNames?: string[]): Promise<number> {

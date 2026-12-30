@@ -54,7 +54,7 @@ interface UsageData {
 }
 
 export default function AccountPage() {
-    const { user, token, isLoading } = useAuth();
+    const { user, token, isLoading, logout } = useAuth();
     const router = useRouter();
 
     const [tab, setTab] = useState<AccountTab>('password');
@@ -76,7 +76,7 @@ export default function AccountPage() {
 
     useEffect(() => {
         if (!isLoading && (!user || user.role === 'GUEST')) {
-            router.push('/dashboard');
+            router.replace(user ? '/dashboard' : '/');
         }
     }, [user, isLoading, router]);
 
@@ -148,8 +148,7 @@ export default function AccountPage() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Deletion failed');
             // Account deleted — clear local state and go to login
-            localStorage.removeItem('kiosk_token');
-            router.push('/');
+            await logout();
         } catch (err) {
             setDeleteError(err instanceof Error ? err.message : 'Deletion failed');
         } finally {

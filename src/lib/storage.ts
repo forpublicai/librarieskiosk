@@ -11,8 +11,9 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createHash, randomUUID } from 'crypto';
 import { lookup as dnsLookup } from 'dns/promises';
-import { isIP } from 'net';
-import { getR2Env, R2ConfigError } from './env';
+import { BlockList, isIP } from 'node:net';
+import { Agent, fetch as fetchMedia } from 'undici';
+import { getMaxUploadBytes, getR2Env, R2ConfigError } from './env';
 
 /**
  * Cloudflare R2 storage abstraction.
@@ -43,11 +44,6 @@ export interface UploadOptions {
     /** Extra metadata. `checksum` is always set automatically. */
     metadata?: Record<string, string>;
     /**
-     * Cache-Control header. Defaults to 1-year immutable since object keys
-     * include a UUID and are never mutated in place.
-     */
-    cacheControl?: string;
-    /**
      * Content-Disposition. Defaults to `inline; filename="media.{ext}"` so
      * browsers stream/seek <video> and <audio> instead of triggering a
      * download prompt. Generation routes can override with `attachment`
@@ -56,7 +52,7 @@ export interface UploadOptions {
     contentDisposition?: string;
 }
 
-const DEFAULT_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const DEFAULT_CACHE_CONTROL = 'private, max-age=300';
 
 function defaultContentDisposition(key: string): string {
     const dotIdx = key.lastIndexOf('.');
@@ -277,7 +273,7 @@ export async function uploadBuffer(
                     Body: buffer,
                     ContentType: contentType,
                     ContentLength: buffer.byteLength,
-                    CacheControl: options.cacheControl ?? DEFAULT_CACHE_CONTROL,
+                    CacheControl: DEFAULT_CACHE_CONTROL,
                     ContentDisposition: options.contentDisposition ?? defaultContentDisposition(key),
                     Metadata: {
                         checksum,
@@ -395,7 +391,7 @@ export async function generateSignedGetUrl(
     const env = getR2Env();
     const client = getR2Client();
     const ttl = ttlSeconds ?? env.signedUrlTtlSeconds;
-    const commandInput: GetObjectCommandInput = { Bucket: env.bucket, Key: key };
+    const commandInput: GetObjectCommandInput = { Bucket: env.bucket, Key: key, ResponseCacheControl: DEFAULT_CACHE_CONTROL };
     if (options?.downloadFilename) {
         commandInput.ResponseContentDisposition = buildAttachmentDisposition(options.downloadFilename);
     }
@@ -445,66 +441,39 @@ function assertAllowedHost(hostname: string, allowedHosts?: Set<string>): void {
     }
 }
 
-function isPrivateIpv4(ip: string): boolean {
-    const parts = ip.split('.').map((p) => parseInt(p, 10));
-    if (parts.length !== 4 || parts.some((p) => Number.isNaN(p))) return true;
-    const [a, b] = parts;
-    if (a === 10) return true;
-    if (a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 0) return true;
-    if (a >= 224) return true; // multicast / reserved
-    return false;
+// BlockList also checks IPv4-mapped IPv6 addresses against IPv4 rules.
+const restricted = new BlockList();
+for (const cidr of [
+    '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+    '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16',
+    '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
+    '::/96', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001:db8::/32',
+    '2002::/16', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+]) {
+    const [network, prefix] = cidr.split('/');
+    restricted.addSubnet(network, Number(prefix), isIP(network) === 6 ? 'ipv6' : 'ipv4');
 }
 
-function isPrivateIpv6(ip: string): boolean {
-    const lower = ip.toLowerCase();
-    if (lower === '::1') return true;
-    if (lower.startsWith('fe80:')) return true;
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // unique local
-    if (lower.startsWith('::ffff:')) {
-        // IPv4-mapped — re-check the v4 address
-        const v4 = lower.slice('::ffff:'.length);
-        return isPrivateIpv4(v4);
-    }
-    return false;
-}
-
-async function assertPublicHost(hostname: string): Promise<void> {
-    // If the hostname is already a literal IP, validate directly
-    const literal = isIP(hostname);
-    if (literal === 4) {
-        if (isPrivateIpv4(hostname)) {
-            throw new Error(`Refused fetch: ${hostname} is a private IPv4 address`);
-        }
-        return;
-    }
-    if (literal === 6) {
-        if (isPrivateIpv6(hostname)) {
-            throw new Error(`Refused fetch: ${hostname} is a private IPv6 address`);
-        }
-        return;
+async function checkedDispatcher(hostname: string) {
+    const host = hostname.replace(/^\[|\]$/g, '');
+    const literal = isIP(host);
+    const addresses = literal ? [{ address: host, family: literal }] : await dnsLookup(host, { all: true });
+    if (!addresses.length || addresses.some(({ address, family }) =>
+        restricted.check(address, family === 6 ? 'ipv6' : 'ipv4')
+    )) {
+        throw new Error('Refused fetch: expected a public address');
     }
 
-    // Otherwise resolve DNS and check every answer
-    const addrs = await dnsLookup(hostname, { all: true });
-    if (!addrs.length) {
-        throw new Error(`Refused fetch: ${hostname} did not resolve to any address`);
-    }
-    for (const { address, family } of addrs) {
-        if (family === 4 && isPrivateIpv4(address)) {
-            throw new Error(
-                `Refused fetch: ${hostname} resolves to private IPv4 ${address}`
-            );
-        }
-        if (family === 6 && isPrivateIpv6(address)) {
-            throw new Error(
-                `Refused fetch: ${hostname} resolves to private IPv6 ${address}`
-            );
-        }
-    }
+    // Preserve the URL hostname for TLS and Host, but connect only to these
+    // answers, including on retry. Each redirect gets a fresh validation.
+    return new Agent({
+        connect: {
+            lookup(_host, options, callback) {
+                if (options.all) callback(null, addresses);
+                else callback(null, addresses[0].address, addresses[0].family);
+            },
+        },
+    });
 }
 
 async function safeFetchBuffer(
@@ -513,7 +482,7 @@ async function safeFetchBuffer(
     options: FetchBytesOptions = {},
     redirectHops = 0
 ): Promise<{ buffer: Buffer; contentType: string }> {
-    const env = getR2Env();
+    const limit = getMaxUploadBytes();
 
     let parsed: URL;
     try {
@@ -527,88 +496,84 @@ async function safeFetchBuffer(
     }
 
     assertAllowedHost(parsed.hostname, options.allowedHosts);
-    await assertPublicHost(parsed.hostname);
+    const dispatcher = await checkedDispatcher(parsed.hostname);
 
-    // Retry the network call (and only the network call) on transient failures.
-    // Validation work above is deterministic — no point repeating it.
-    // The fetch + body read are split so the body read can also retry, but the
-    // body read for a successful response happens outside the retry block to
-    // avoid double-reading. We promote retryable HTTP statuses (5xx/429/408)
-    // to thrown RetryableHttpError so withRetry can recognise them.
-    // Do NOT forward cookies. Forward an explicit auth header only on the very
-    // first hop (redirectHops === 0) to the caller-validated host — never across
-    // a redirect, so provider keys can't leak to a redirect target.
-    const requestHeaders: Record<string, string> = {
-        Accept: expectedMimeGlob || '*/*',
-        'User-Agent': 'publicai-library-kiosk/1.0',
-    };
-    if (redirectHops === 0 && options.authHeader?.value) {
-        requestHeaders[options.authHeader.name] = options.authHeader.value;
-    }
+    // Use Undici directly so framework fetch wrappers cannot drop the
+    // dispatcher. Destroying it also stops unread error and redirect bodies.
+    try {
+        const requestHeaders: Record<string, string> = {
+            Accept: expectedMimeGlob || '*/*',
+            'User-Agent': 'publicai-library-kiosk/1.0',
+        };
+        if (redirectHops === 0 && options.authHeader?.value) {
+            requestHeaders[options.authHeader.name] = options.authHeader.value;
+        }
 
-    const response = await withRetry(
-        async () => {
-            const r = await fetch(parsed.toString(), {
-                method: 'GET',
-                redirect: 'manual',
-                headers: requestHeaders,
-            });
-            if (r.status >= 500 || r.status === 429 || r.status === 408) {
-                // Drain the body so the socket can be returned to the pool.
-                try { await r.arrayBuffer(); } catch { /* ignore */ }
-                throw new RetryableHttpError(r.status, `Upstream fetch failed: ${r.status} ${r.statusText}`);
+        const response = await withRetry(
+            async () => {
+                const r = await fetchMedia(parsed.toString(), {
+                    dispatcher,
+                    method: 'GET',
+                    redirect: 'manual',
+                    headers: requestHeaders,
+                });
+                if (r.status >= 500 || r.status === 429 || r.status === 408) {
+                    await r.body?.cancel();
+                    throw new RetryableHttpError(r.status, `Upstream fetch failed: ${r.status} ${r.statusText}`);
+                }
+                return r;
+            },
+            { label: `fetch ${parsed.host}` }
+        );
+
+        // Handle manual redirects
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get('location');
+            if (!location) {
+                throw new Error(`Redirect response ${response.status} without Location header`);
             }
-            return r;
-        },
-        { label: `fetch ${parsed.host}` }
-    );
-
-    // Handle manual redirects
-    if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) {
-            throw new Error(`Redirect response ${response.status} without Location header`);
+            if (redirectHops >= MAX_REDIRECT_HOPS) {
+                throw new Error(`Refused fetch: exceeded ${MAX_REDIRECT_HOPS} redirect hops`);
+            }
+            const nextUrl = new URL(location, parsed).toString();
+            return safeFetchBuffer(nextUrl, expectedMimeGlob, options, redirectHops + 1);
         }
-        if (redirectHops >= MAX_REDIRECT_HOPS) {
-            throw new Error(`Refused fetch: exceeded ${MAX_REDIRECT_HOPS} redirect hops`);
+
+        if (!response.ok) {
+            throw new Error(`Upstream fetch failed: ${response.status} ${response.statusText}`);
         }
-        const nextUrl = new URL(location, parsed).toString();
-        return safeFetchBuffer(nextUrl, expectedMimeGlob, options, redirectHops + 1);
-    }
 
-    if (!response.ok) {
-        throw new Error(`Upstream fetch failed: ${response.status} ${response.statusText}`);
-    }
+        // Enforce Content-Length cap BEFORE reading the body
+        const declared = response.headers.get('content-length');
+        if (declared) {
+            const declaredBytes = parseInt(declared, 10);
+            if (Number.isFinite(declaredBytes) && declaredBytes > limit) {
+                throw new Error(
+                    `Refused fetch: declared size ${declaredBytes} exceeds cap ${limit}`
+                );
+            }
+        }
 
-    // Enforce Content-Length cap BEFORE reading the body
-    const declared = response.headers.get('content-length');
-    if (declared) {
-        const declaredBytes = parseInt(declared, 10);
-        if (Number.isFinite(declaredBytes) && declaredBytes > env.maxUploadBytes) {
+        const contentType = response.headers.get('content-type') || 'application/octet-stream';
+        if (expectedMimeGlob && !mimeMatchesGlob(contentType, expectedMimeGlob)) {
             throw new Error(
-                `Refused fetch: declared size ${declaredBytes} exceeds cap ${env.maxUploadBytes}`
+                `Refused fetch: content-type ${contentType} does not match ${expectedMimeGlob}`
             );
         }
-    }
 
-    const contentType = response.headers.get('content-type') || 'application/octet-stream';
-    if (expectedMimeGlob && !mimeMatchesGlob(contentType, expectedMimeGlob)) {
-        throw new Error(
-            `Refused fetch: content-type ${contentType} does not match ${expectedMimeGlob}`
-        );
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        if (response.body) {
+            for await (const chunk of response.body) {
+                size += chunk.byteLength;
+                if (size > limit) throw new Error(`Refused fetch: body size exceeds cap ${limit}`);
+                chunks.push(chunk);
+            }
+        }
+        return { buffer: Buffer.concat(chunks, size), contentType: contentType.split(';')[0].trim() };
+    } finally {
+        await dispatcher.destroy();
     }
-
-    const arrayBuffer = await response.arrayBuffer();
-    if (arrayBuffer.byteLength > env.maxUploadBytes) {
-        throw new Error(
-            `Refused fetch: body size ${arrayBuffer.byteLength} exceeds cap ${env.maxUploadBytes}`
-        );
-    }
-
-    return {
-        buffer: Buffer.from(arrayBuffer),
-        contentType: contentType.split(';')[0].trim(),
-    };
 }
 
 // Re-export for convenience

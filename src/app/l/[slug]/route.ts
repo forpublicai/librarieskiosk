@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { prisma } from '@/lib/db';
 import {
     KIOSK_LIBRARY_COOKIE,
@@ -54,5 +55,5 @@ export async function GET(
         maxAge: COOKIE_MAX_AGE,
         path: '/',
     });
-    return response;
+    return withSurveyLibrary(response, match.name, 'kiosk');
 }

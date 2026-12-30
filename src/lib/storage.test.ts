@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('undici', async (importOriginal) => ({
+    ...await importOriginal<typeof import('undici')>(),
+    fetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 vi.mock('server-only', () => ({}));
 
 const dnsLookup = vi.hoisted(() => vi.fn());
@@ -9,19 +14,21 @@ vi.mock('dns/promises', () => ({
 }));
 
 import {
+    getR2Client, uploadBuffer,
     buildAttachmentDisposition,
     DownloadHostNotAllowedError,
     extensionForMime,
     fetchBytesFromUrl,
     mimeGlobForMode,
 } from './storage';
+import { getMediaReadUrl } from './mediaUrlCache';
 import { getDownloadProxyAllowedHosts, resetR2EnvCache } from './env';
 
 describe('storage download helpers', () => {
     beforeEach(() => {
         vi.restoreAllMocks();
         vi.stubGlobal('fetch', vi.fn());
-        dnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+        dnsLookup.mockReset().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
         process.env.R2_ACCOUNT_ID = 'account';
         process.env.R2_ENDPOINT = 'https://account.r2.cloudflarestorage.com';
         process.env.R2_BUCKET = 'bucket';
@@ -109,5 +116,46 @@ describe('storage download helpers', () => {
         // The key must never follow the redirect to the storage/CDN host.
         const secondHeaders = fetchMock.mock.calls[1][1]?.headers as Record<string, string>;
         expect(secondHeaders['x-api-key']).toBeUndefined();
+    });
+
+    it('uses expiring signed URLs and short private caching even with a public base', async () => {
+        vi.stubEnv('R2_PUBLIC_BASE_URL', 'https://public.example');
+        resetR2EnvCache();
+        const send = vi.spyOn(getR2Client(), 'send').mockResolvedValue({} as never);
+        await uploadBuffer('media/image/test.png', Buffer.from('bytes'), 'image/png');
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            input: expect.objectContaining({ CacheControl: 'private, max-age=300' }),
+        }));
+        const read = await getMediaReadUrl('media/image/test.png');
+        expect(read.public).toBe(false);
+        expect(Date.parse(read.expiresAt)).toBeGreaterThan(Date.now());
+        const url = new URL(read.url);
+        expect(url.hostname).toBe('account.r2.cloudflarestorage.com');
+        expect(url.searchParams.get('response-cache-control')).toBe('private, max-age=300');
+        expect(url.searchParams.has('X-Amz-Signature')).toBe(true);
+        vi.unstubAllEnvs();
+    });
+
+    it.each(['100.64.0.1', '100.127.255.254', '64:ff9b::1', '::ffff:100.64.0.2', 'fe90::1'])(
+        'rejects a special address in DNS answers (%s)', async address => {
+            dnsLookup.mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
+            await expect(fetchBytesFromUrl('https://media.example/test')).rejects.toThrow('public address');
+            expect(fetch).not.toHaveBeenCalled();
+        }
+    );
+
+    it('stops reading and cancels an undeclared oversized body', async () => {
+        const cancel = vi.fn();
+        const stream = new ReadableStream({
+            pull(controller) { controller.enqueue(new Uint8Array(600_000)); },
+            cancel,
+        });
+        vi.mocked(fetch).mockResolvedValueOnce(new Response(stream));
+        await expect(fetchBytesFromUrl('https://media.example/file')).rejects.toThrow('exceeds cap');
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(dnsLookup).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledWith('https://media.example/file', expect.objectContaining({
+            dispatcher: expect.anything(), redirect: 'manual',
+        }));
     });
 });

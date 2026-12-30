@@ -6,7 +6,7 @@ import { generateImage, getNanogptKey } from '@/lib/nanogpt';
 import { deductCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
-import { persistImageResult } from '@/lib/mediaPersistence';
+import { saveProviderResult, persistImageResult } from '@/lib/mediaPersistence';
 import modelConfig from '@/config/models.json';
 
 export async function POST(request: NextRequest) {
@@ -80,8 +80,9 @@ export async function POST(request: NextRequest) {
         const result = await generateImage(prompt, model, getNanogptKey(authResult.user.library));
 
         if (!isR2Enabled()) {
-            // Legacy path: client handles persistence via POST /api/media-sessions
+            const mediaSessionId = await saveProviderResult(authResult.user.userId, 'image', prompt, result.url);
             return NextResponse.json({
+                mediaSessionId,
                 url: result.url,
                 b64_json: result.b64_json,
             });

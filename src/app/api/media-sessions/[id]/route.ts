@@ -19,7 +19,7 @@ export async function DELETE(
         select: { userId: true, objectKey: true, thumbnailKey: true },
     });
 
-    if (!session || session.userId !== authResult.user.userId) {
+    if (authResult.user.role === 'GUEST' || !session || session.userId !== authResult.user.userId) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 

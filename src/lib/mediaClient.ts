@@ -89,6 +89,18 @@ function writeCache(sessionId: string, token: string, fresh: RefreshedMedia): vo
     }
 }
 
+// Signed URLs can outlive a kiosk visit. Remove the copies stored in this
+// tab when the session ends, including after account deletion.
+export function clearCachedMediaUrls(): void {
+    try {
+        for (const key of Object.keys(sessionStorage)) {
+            if (key.startsWith(CACHE_KEY_PREFIX)) sessionStorage.removeItem(key);
+        }
+    } catch {
+        // Browser storage may be disabled.
+    }
+}
+
 export function invalidateCachedMediaUrl(sessionId: string): void {
     if (typeof sessionStorage === 'undefined') return;
     try {

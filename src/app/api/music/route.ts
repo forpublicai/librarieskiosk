@@ -12,25 +12,15 @@ const MUSIC_POLL_BUDGET_MS = 160_000;
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireActiveSession, isAuthResult } from '@/lib/auth';
-import { generateMusic, getNanogptKey } from '@/lib/nanogpt';
+import { generateMusic, getNanogptKey, ProviderError } from '@/lib/nanogpt';
 import { deductCredits, refundCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
-import { persistMusicResult } from '@/lib/mediaPersistence';
+import { saveProviderResult, persistMusicResult } from '@/lib/mediaPersistence';
 import modelConfig from '@/config/models.json';
 
-/**
- * Build the patron-facing error response for a failed music generation.
- *
- * Upstream provider outages surface as `Music API error 5xx` / `server_error`
- * (e.g. the Runware-backed Eleven Music model returning 502). Patrons should see
- * a clear "try again, you weren't charged" message — not the raw upstream JSON —
- * and the correct 503 status. Everything else falls back to the generic 500.
- */
 function musicErrorResponse(error: unknown, refunded: boolean): NextResponse {
-    const message = error instanceof Error ? error.message : 'Music generation failed';
-    const upstreamUnavailable = /API error (5\d\d|429)\b/.test(message) || /server_error/.test(message);
-    if (upstreamUnavailable) {
+    if (error instanceof ProviderError && error.unavailable) {
         return NextResponse.json(
             {
                 error: refunded
@@ -40,7 +30,7 @@ function musicErrorResponse(error: unknown, refunded: boolean): NextResponse {
             { status: 503 }
         );
     }
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: error instanceof ProviderError ? error.message : 'Music generation failed' }, { status: 500 });
 }
 
 export async function POST(request: NextRequest) {
@@ -142,7 +132,8 @@ export async function POST(request: NextRequest) {
         if (!isR2Enabled()) {
             // Legacy path
             if (result.audioUrl) {
-                return NextResponse.json({ audioUrl: result.audioUrl });
+                const mediaSessionId = await saveProviderResult(authResult.user.userId, 'music', prompt, result.audioUrl);
+                return NextResponse.json({ audioUrl: result.audioUrl, mediaSessionId });
             }
             if (result.audioBuffer) {
                 const base64 = Buffer.from(result.audioBuffer).toString('base64');

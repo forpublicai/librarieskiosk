@@ -63,7 +63,7 @@ export async function DELETE(request: NextRequest) {
         // multiple rows can point at the same objectKey/thumbnailKey — collect
         // unique keys so we don't issue redundant deletes.
         const mediaSessions = await prisma.mediaSession.findMany({
-            where: { userId: user.id, storageStatus: 'UPLOADED' },
+            where: { userId: user.id },
             select: { objectKey: true, thumbnailKey: true },
         });
         const keysToDelete = new Set<string>();

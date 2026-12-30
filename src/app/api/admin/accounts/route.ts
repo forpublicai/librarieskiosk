@@ -116,12 +116,12 @@ export async function PATCH(request: NextRequest) {
             return NextResponse.json({ error: 'Cannot manage users from another library' }, { status: 403 });
         }
 
-        if (targetUser.role === 'ADMIN') {
+        if (targetUser.role === 'ADMIN' || targetUser.role === 'SUPER_ADMIN') {
             return NextResponse.json({ error: 'Cannot change admin status' }, { status: 403 });
         }
 
         const user = await prisma.user.update({
-            where: { id: userId },
+            where: { id: userId, library: targetUser.library, role: targetUser.role },
             data: { status },
             select: { id: true, username: true, status: true },
         });

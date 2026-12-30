@@ -75,7 +75,7 @@ export async function persistImageResult({
                 userId,
                 mode: 'image',
                 prompt: prompt.slice(0, 2000),
-                storageProvider: 'R2',
+                storageProvider: 'NANOGPT',
                 storageStatus: 'FAILED',
                 sourceProviderUrl: result.url ?? null,
                 resultUrl: result.url ?? null,
@@ -178,7 +178,7 @@ export async function persistImageResult({
                 userId,
                 mode: 'image',
                 prompt: prompt.slice(0, 2000),
-                storageProvider: 'R2',
+                storageProvider: 'NANOGPT',
                 storageStatus: 'FAILED',
                 sourceProviderUrl: result.url ?? null,
                 resultUrl: result.url ?? null,
@@ -276,7 +276,7 @@ export async function persistMusicResult({
                 userId,
                 mode: 'music',
                 prompt: prompt.slice(0, 2000),
-                storageProvider: 'R2',
+                storageProvider: 'NANOGPT',
                 storageStatus: 'FAILED',
                 sourceProviderUrl: result.audioUrl ?? null,
                 resultUrl: result.audioUrl ?? null,
@@ -322,6 +322,24 @@ export async function persistMusicResult({
     }
 }
 
+// Without R2, retain remote provider results on the server. Legacy rows
+// can contain client input even in sourceProviderUrl (the backfill copies
+// resultUrl), so only generation handlers may set this provider marker.
+export async function saveProviderResult(
+    userId: string, mode: 'image' | 'music', prompt: string, url?: string
+) {
+    if (!url?.startsWith('https://')) return null;
+    const row = await prisma.mediaSession.create({
+        data: {
+            userId, mode, prompt: prompt.slice(0, 2000),
+            storageProvider: 'NANOGPT', storageStatus: 'PROVIDER',
+            sourceProviderUrl: url, resultUrl: url,
+        },
+        select: { id: true },
+    });
+    return row.id;
+}
+
 // ---------- Video ----------
 
 export interface CreatePendingVideoInput {
@@ -329,6 +347,7 @@ export interface CreatePendingVideoInput {
     prompt: string;
     runId: string;
     heldCredits?: number;
+    storageProvider?: 'R2' | 'NANOGPT';
 }
 
 export async function createPendingVideoSession({
@@ -336,6 +355,7 @@ export async function createPendingVideoSession({
     prompt,
     runId,
     heldCredits,
+    storageProvider = 'R2',
 }: CreatePendingVideoInput): Promise<{ mediaSessionId: string }> {
     const row = await prisma.mediaSession.create({
         data: {
@@ -343,7 +363,7 @@ export async function createPendingVideoSession({
             mode: 'video',
             prompt: prompt.slice(0, 2000),
             providerRunId: runId,
-            storageProvider: 'R2',
+            storageProvider,
             storageStatus: 'PENDING',
             heldCredits: heldCredits ?? null,
         },
@@ -417,7 +437,7 @@ export async function finalizeVideoUpload({
     // Atomic claim: only one concurrent poller wins
     const claim = await prisma.mediaSession.updateMany({
         where: { id: row.id, storageStatus: 'PENDING' },
-        data: { storageStatus: 'UPLOADING', resultUrl: providerVideoUrl },
+        data: { storageStatus: 'UPLOADING', resultUrl: providerVideoUrl, sourceProviderUrl: providerVideoUrl },
     });
 
     if (claim.count === 0) {
