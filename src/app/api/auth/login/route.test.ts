@@ -5,7 +5,8 @@ import { DUMMY_BCRYPT_HASH } from '@/lib/security';
 vi.mock('server-only', () => ({}));
 const comparePassword = vi.hoisted(() => vi.fn(() => false));
 const findUnique = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/auth', () => ({ comparePassword }));
+const signToken = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/auth', () => ({ comparePassword, signToken }));
 vi.mock('@/lib/db', () => ({ prisma: { user: { findUnique } } }));
 
 import { POST } from './route';
@@ -21,3 +22,18 @@ it('runs bcrypt once with the appropriate hash for either failed login', async (
     }
     expect(comparePassword.mock.calls).toEqual([['wrong', DUMMY_BCRYPT_HASH], ['wrong', 'stored']]);
 });
+
+it.each(['guest', 'guest_pottsboro_tx', 'other_guest', 'missing'])(
+    'uses the dummy comparison and rejects password login for %s', async username => {
+        findUnique.mockResolvedValueOnce(username === 'missing' ? null : { role: 'GUEST', passwordHash: 'stored' });
+        // Even a matching comparison must never grant a guest session.
+        comparePassword.mockReset().mockReturnValueOnce(true);
+        const response = await POST(new NextRequest('https://kiosk.test/api/auth/login', {
+            method: 'POST', body: JSON.stringify({ username, password: 'candidate' }),
+        }));
+        expect(comparePassword).toHaveBeenCalledExactlyOnceWith('candidate', DUMMY_BCRYPT_HASH);
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ error: 'Invalid username or password' });
+        expect(signToken).not.toHaveBeenCalled();
+    }
+);

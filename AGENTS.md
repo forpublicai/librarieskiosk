@@ -158,7 +158,7 @@ Always use `src/lib/library.ts` — never hand-roll the slug regex. The same rul
 
 ```bash
 npm install
-cp .env.example .env        # then fill in DATABASE_URL, NANOGPT_API_KEY, JWT_SECRET
+cp .env.example .env        # then set DATABASE_URL, NANOGPT_API_KEY, JWT_SECRET and missing staff passwords
 npm run db:setup            # initial migrate + seed
 npm run dev
 ```
@@ -181,10 +181,10 @@ npm run dev
 
 ### Test accounts (after seed)
 
-- `superadmin` / `$ADMIN_PASSWORD` (Public AI, SUPER_ADMIN — also acts as Public AI's library admin)
-- `admin_pottsboro` / `$ADMIN_PASSWORD`
-- `admin_salem`, `admin_tremonton`, `admin_sussex` / `$ADMIN_PASSWORD`
-- `patron` / `$PATRON_PASSWORD` (Pottsboro)
+- `superadmin` / `$SUPER_ADMIN_PASSWORD` (Public AI, SUPER_ADMIN — also acts as Public AI's library admin)
+- `admin_pottsboro` / `$ADMIN_PASSWORD_POTTSBORO_TX`
+- Other library admins use `ADMIN_PASSWORD_<LIBRARY_SLUG>` (see `.env.example`). Each new staff password must be unique.
+- `patron` / `$PATRON_PASSWORD` (Pottsboro, created only with `SEED_TEST_PATRON=true` outside production)
 - `guest`, `guest_pottsboro_tx`, `guest_salem_city_ut`, `guest_public_ai`, `guest_tremonton_ut`, `guest_sussex_county_nj` (no UI login — reached via "Continue as Guest" + bootstrap URL)
 
 ### Running the kiosk gate locally
