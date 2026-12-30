@@ -122,7 +122,10 @@ export async function PATCH(request: NextRequest) {
 
         const user = await prisma.user.update({
             where: { id: userId, library: targetUser.library, role: targetUser.role },
-            data: { status },
+            data: {
+                status,
+                ...(status === 'APPROVED' ? {} : { sessions: { deleteMany: {} } }),
+            },
             select: { id: true, username: true, status: true },
         });
 

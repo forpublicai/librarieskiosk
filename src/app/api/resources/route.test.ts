@@ -14,6 +14,12 @@ const LIBRARIES = ['Pottsboro, TX', 'Salem City, UT'];
 
 vi.mock('@/lib/db', () => ({
     prisma: {
+        activeSession: {
+            findUnique: async ({ where }: { where: { userId: string } }) => ({
+                library: db.users.find(user => user.id === where.userId)?.library,
+                user: db.users.find(user => user.id === where.userId),
+            }),
+        },
         user: {
             findUnique: async ({ where }: { where: { id: string; role?: { in: string[] }; status?: string } }) =>
                 db.users.find((user) => user.id === where.id

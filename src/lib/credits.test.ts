@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('./nanogpt', () => ({ getNanogptKey: vi.fn(), pollVideoStatus: vi.fn() }));
+import { getNanogptKey, pollVideoStatus } from './nanogpt';
 
 const mocks = vi.hoisted(() => {
     const tx = {
@@ -117,6 +119,11 @@ describe('settleCreditHold', () => {
         expect(claimed).toBe(true);
         // 1: clear hold, 2: increment user balance.
         expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledTimes(2);
+        const [clearSql] = mocks.tx.$executeRawUnsafe.mock.calls[0];
+        expect(clearSql).toContain(`"storageStatus" = 'FAILED'`);
+        for (const field of ['resultUrl', 'sourceProviderUrl', 'objectKey', 'thumbnailKey']) {
+            expect(clearSql).toContain(`"${field}" = NULL`);
+        }
         const [refundSql, userId, , amount] = mocks.tx.$executeRawUnsafe.mock.calls[1];
         expect(userId).toBe('user_1');
         expect(amount).toBe(25);
@@ -165,12 +172,45 @@ describe('settleCreditHold', () => {
 });
 
 describe('sweepStaleCreditHolds', () => {
-    it('settles each stale row as a refund and counts only claims that won', async () => {
+    const row = (id: string, ageMinutes = 45) => ({
+        id, providerRunId: `run_${id}`, user: { library: 'Pottsboro, TX' },
+        createdAt: new Date(Date.now() - ageMinutes * 60_000),
+    });
+
+    it('charges completed videos even beyond the cutoff, using the owning library key', async () => {
+        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([row('done', 300)]);
+        vi.mocked(getNanogptKey).mockReturnValue('branch-key');
+        vi.mocked(pollVideoStatus).mockResolvedValueOnce({ status: 'COMPLETED' });
+        mocks.tx.$queryRawUnsafe.mockResolvedValueOnce([{ heldCredits: 15, userId: 'reader' }]);
+
+        expect(await sweepStaleCreditHolds(30)).toBe(0);
+        expect(getNanogptKey).toHaveBeenCalledWith('Pottsboro, TX');
+        expect(pollVideoStatus).toHaveBeenCalledWith('run_done', 'branch-key');
+        expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("'PAID'"), 'done');
+    });
+
+    it('retains pending and unreachable jobs until four hours, then refunds each once', async () => {
         mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([
-            { id: 'ms_a' },
-            { id: 'ms_b' },
-            { id: 'ms_c' },
+            row('waiting'), row('offline'), row('timeout', 241), row('outage', 241),
         ]);
+        vi.mocked(pollVideoStatus)
+            .mockResolvedValueOnce({ status: 'PENDING' })
+            .mockRejectedValueOnce(new Error('network error'))
+            .mockResolvedValueOnce({ status: 'RUNNING' })
+            .mockRejectedValueOnce(new Error('network error'));
+        mocks.tx.$queryRawUnsafe.mockResolvedValue([{ heldCredits: 15, userId: 'reader' }]);
+
+        expect(await sweepStaleCreditHolds(30)).toBe(2);
+        expect(pollVideoStatus).toHaveBeenCalledTimes(4);
+        expect(mocks.tx.$queryRawUnsafe.mock.calls.map(call => call[1])).toEqual(['timeout', 'outage']);
+    });
+
+    it('refunds failed and canceled rows and counts only claims that won', async () => {
+        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([row('ms_a'), row('ms_b'), row('ms_c')]);
+        vi.mocked(pollVideoStatus)
+            .mockResolvedValueOnce({ status: 'FAILED' })
+            .mockResolvedValueOnce({ status: 'CANCELED' })
+            .mockResolvedValueOnce({ status: 'FAILED' });
         // First two claim successfully; third was settled by a concurrent poller.
         mocks.tx.$queryRawUnsafe
             .mockResolvedValueOnce([{ heldCredits: 10, userId: 'user_1' }])

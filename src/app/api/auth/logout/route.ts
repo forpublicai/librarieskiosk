@@ -26,6 +26,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true });
     } catch (error) {
         console.error('Logout error:', error);
-        return NextResponse.json({ ok: true });
+        return NextResponse.json({ error: 'Logout failed' }, { status: 500 });
     }
 }

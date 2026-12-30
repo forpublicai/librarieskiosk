@@ -10,11 +10,17 @@ import * as download from './media-sessions/[id]/download/route';
 import * as conversation from './conversations/[id]/route';
 
 vi.mock('server-only', () => ({}));
+const findUnique = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/db', () => ({ prisma: { activeSession: { findUnique } } }));
 vi.hoisted(() => vi.stubEnv('JWT_SECRET', 'local-test-signing-key'));
 
 const account = { userId: 'cme42j38z0001', username: 'visitor', library: 'Test' };
 
 async function request(role: 'GUEST' | 'PATRON', method = 'GET') {
+    findUnique.mockResolvedValue({
+        library: role === 'PATRON' ? account.library : '',
+        user: { ...account, role, status: 'APPROVED' },
+    });
     const token = await signToken({ ...account, role });
     return new NextRequest('https://example.test/api/', {
         method, headers: { Authorization: `Bearer ${token}` },

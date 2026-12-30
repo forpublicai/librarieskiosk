@@ -12,13 +12,14 @@ const { db, tx } = vi.hoisted(() => {
     process.env.KIOSK_ACCESS_TOKEN = 'device';
     const tx = {
         $queryRaw: vi.fn(),
-        activeSession: { deleteMany: vi.fn(), count: vi.fn(), create: vi.fn() },
+        activeSession: { deleteMany: vi.fn(), count: vi.fn() },
+        user: { update: vi.fn() },
     };
     const db = {
         $transaction: vi.fn(async (callback) => callback(tx)),
         library: { findMany: vi.fn() },
         user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-        activeSession: { updateMany: vi.fn() },
+        activeSession: { findUnique: vi.fn(), updateMany: vi.fn() },
     };
     return { db, tx };
 });
@@ -60,7 +61,7 @@ it.each([
     const req = request();
     req.cookies.set('kiosk_access', await createKioskAccessCookieValue('device', new Date(), slug));
     req.cookies.set('kiosk_library', 'salem_city_ut');
-    db.user.findUnique.mockResolvedValue({ id: username });
+    db.user.findUnique.mockResolvedValue({ id: username, role: 'GUEST', status: 'APPROVED', library });
     db.user.update.mockResolvedValue({ id: username, username, role: 'GUEST', credits });
     const response = await guest(req);
     expect(db.user.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { username } });
@@ -73,6 +74,7 @@ it('keeps pending signup, login, heartbeat and generation seatless', async () =>
     db.user.findUnique.mockResolvedValueOnce(null).mockResolvedValue(pending);
     db.user.create.mockResolvedValue(pending);
     db.user.update.mockResolvedValue(pending);
+    db.activeSession.findUnique.mockResolvedValue({ user: pending, library: '' });
     db.activeSession.updateMany.mockResolvedValue({ count: 0 });
     const created = await signup(req);
     expect(created.status).toBe(201);
@@ -87,13 +89,13 @@ it('keeps pending signup, login, heartbeat and generation seatless', async () =>
     expect(signedIn.status).toBe(200);
     expect((await signedIn.json()).user.status).toBe('PENDING');
     expect(db.$transaction).not.toHaveBeenCalled();
-    expect(tx.activeSession.create).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
 });
 
 it.each([[0, 200], [1, 409]])('locks the library before cleanup and counting with %i seats taken', async (count, status) => {
     const approved = { ...pending, status: 'APPROVED' };
     db.user.findUnique.mockResolvedValue(approved);
-    db.user.update.mockResolvedValue(approved);
+    tx.user.update.mockResolvedValue(approved);
     tx.$queryRaw.mockResolvedValue([{ name: library, maxConcurrentSessions: 1 }]);
     tx.activeSession.count.mockResolvedValue(count);
     expect((await login(request())).status).toBe(status);
@@ -105,6 +107,9 @@ it.each([[0, 200], [1, 409]])('locks the library before cleanup and counting wit
     expect(name).toBe(library);
     expect(tx.$queryRaw).toHaveBeenCalledBefore(tx.activeSession.deleteMany);
     expect(tx.activeSession.deleteMany).toHaveBeenCalledBefore(tx.activeSession.count);
-    expect(tx.activeSession.create).toHaveBeenCalledTimes(count ? 0 : 1);
-    if (!count) expect(tx.activeSession.count).toHaveBeenCalledBefore(tx.activeSession.create);
+    expect(tx.user.update).toHaveBeenCalledTimes(count ? 0 : 1);
+    if (!count) {
+        expect(tx.activeSession.count).toHaveBeenCalledBefore(tx.user.update);
+        expect(tx.user.update.mock.calls[0][0].data.sessions.create).toEqual({ jti: expect.any(String), library });
+    }
 });

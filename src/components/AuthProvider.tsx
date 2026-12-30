@@ -92,20 +92,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearTab(token);
     }, [user, token, clearTab]);
 
-    const isPatron = user?.role === 'PATRON';
     const sendHeartbeat = useCallback(async () => {
-        if (!token || !isPatron) return;
+        if (!token) return;
         hadActivityRef.current = false;
         try {
             const res = await fetch('/api/auth/heartbeat', {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
             });
-            if (res.status === 401) logout();
+            if (res.status === 401 || res.status === 403) logout();
         } catch {
             // network hiccup — try again next interval
         }
-    }, [token, isPatron, logout]);
+    }, [token, logout]);
 
     const { secondsLeft, keepGoing } = useIdleSession(token, {
         onActivity: () => { hadActivityRef.current = true; },

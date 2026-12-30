@@ -1,19 +1,28 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyToken } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { isAuthResult, requireSession } from '@/lib/auth';
 
-// Compatibility endpoint for existing clients. Guest content lives in the
-// tab. The only server rows are video holds on a shared account, which must
-// survive logout until polling or the stale-hold sweep settles each one.
+// Guest accounts are shared. Only remove this visit's settled video metadata.
+// Outstanding holds must remain available to the reconciliation job.
 export async function POST(request: NextRequest) {
-    const { token } = await request.json().catch(() => ({})) ?? {};
+    const token = (await request.json().catch(() => null))?.token;
     if (!token || typeof token !== 'string') {
         return NextResponse.json({ error: 'Token is required' }, { status: 400 });
     }
-    const payload = await verifyToken(token).catch(() => null);
-    if (payload && payload.role !== 'GUEST') {
+    const auth = await requireSession(token);
+    if (!isAuthResult(auth)) return auth;
+    if (auth.user.role !== 'GUEST') {
         return NextResponse.json({ error: 'Cleanup only allowed for guest sessions' }, { status: 403 });
     }
-    return NextResponse.json({ cleaned: 0 });
+
+    const result = await prisma.mediaSession.deleteMany({
+        where: {
+            userId: auth.user.userId,
+            id: { startsWith: `guest-${auth.user.jti}-` },
+            heldCredits: null,
+        },
+    });
+    return NextResponse.json({ cleaned: result.count });
 }

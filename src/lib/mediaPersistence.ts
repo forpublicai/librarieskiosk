@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { createHash } from 'crypto';
+import { isR2Enabled } from '@/lib/env';
 import { prisma } from './db';
 import {
     buildObjectKey,
@@ -346,8 +347,8 @@ export interface CreatePendingVideoInput {
     userId: string;
     prompt: string;
     runId: string;
-    heldCredits?: number;
-    storageProvider?: 'R2' | 'NANOGPT';
+    heldCredits: number;
+    guestJti?: string;
 }
 
 export async function createPendingVideoSession({
@@ -355,17 +356,19 @@ export async function createPendingVideoSession({
     prompt,
     runId,
     heldCredits,
-    storageProvider = 'R2',
+    guestJti,
 }: CreatePendingVideoInput): Promise<{ mediaSessionId: string }> {
     const row = await prisma.mediaSession.create({
         data: {
+            // Each guest visit shares an account but owns its own holds.
+            ...(guestJti ? { id: `guest-${guestJti}-${crypto.randomUUID()}` } : {}),
             userId,
             mode: 'video',
-            prompt: prompt.slice(0, 2000),
+            prompt: guestJti ? '' : prompt.slice(0, 2000),
             providerRunId: runId,
-            storageProvider,
+            storageProvider: guestJti || !isR2Enabled() ? 'NANOGPT' : 'R2',
             storageStatus: 'PENDING',
-            heldCredits: heldCredits ?? null,
+            heldCredits,
         },
     });
     return { mediaSessionId: row.id };
@@ -373,7 +376,7 @@ export async function createPendingVideoSession({
 
 export interface FinalizeVideoInput {
     userId: string;
-    runId: string;
+    mediaSessionId: string;
     providerVideoUrl: string;
     /**
      * NanoGPT API key. Forwarded as `x-api-key` ONLY when the provider video URL
@@ -388,7 +391,7 @@ export interface FinalizeVideoResult {
     mediaSessionId: string | null;
     signedUrl: string | null;
     mimeType: string | null;
-    storageStatus: 'UPLOADED' | 'FAILED' | 'UPLOADING' | 'PENDING' | null;
+    storageStatus: 'UPLOADED' | 'FAILED' | 'UPLOADING' | 'PAID' | null;
     /** If true, this invocation was the one that performed the upload */
     uploadedThisCall: boolean;
 }
@@ -397,18 +400,18 @@ export interface FinalizeVideoResult {
  * Finalizes a video upload atomically. Intended to be called from the video
  * status polling route whenever the provider reports COMPLETED.
  *
- * Idempotency guarantee: concurrent pollers contend via a PENDING → UPLOADING
+ * Idempotency guarantee: concurrent pollers contend via a PAID → UPLOADING
  * updateMany claim; only the winner performs the upload. Losers observe the
  * final state and return a signed URL.
  */
 export async function finalizeVideoUpload({
     userId,
-    runId,
+    mediaSessionId,
     providerVideoUrl,
     apiKey,
 }: FinalizeVideoInput): Promise<FinalizeVideoResult> {
-    const row = await prisma.mediaSession.findFirst({
-        where: { providerRunId: runId, userId },
+    const row = await prisma.mediaSession.findUnique({
+        where: { id: mediaSessionId, userId },
         select: { id: true, storageStatus: true, objectKey: true, mimeType: true },
     });
 
@@ -436,7 +439,7 @@ export async function finalizeVideoUpload({
 
     // Atomic claim: only one concurrent poller wins
     const claim = await prisma.mediaSession.updateMany({
-        where: { id: row.id, storageStatus: 'PENDING' },
+        where: { id: row.id, storageStatus: 'PAID', heldCredits: null },
         data: { storageStatus: 'UPLOADING', resultUrl: providerVideoUrl, sourceProviderUrl: providerVideoUrl },
     });
 

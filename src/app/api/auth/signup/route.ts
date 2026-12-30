@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { limitSubmission } from '@/lib/submissionLimit';
 import { prisma } from '@/lib/db';
-import { hashPassword, signToken } from '@/lib/auth';
+import { hashPassword, NO_SEAT, signToken } from '@/lib/auth';
 import { hashSecurityAnswer, isValidSecurityQuestion, normalizeSecurityAnswer } from '@/lib/security';
 import { kioskSlug } from '@/lib/kioskAccess';
 import { libraryForSlug } from '@/lib/kioskLibrary';
@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // Create user
+        const jti = crypto.randomUUID();
         const loggedInUser = await prisma.user.create({
             data: {
                 username: trimmedUsername,
@@ -102,6 +102,7 @@ export async function POST(request: NextRequest) {
                 credits: 100,
                 securityQuestion,
                 securityAnswerHash: hashSecurityAnswer(securityAnswer),
+                sessions: { create: { jti, library: NO_SEAT } },
                 loginCount: 1,
                 lastLoginAt: new Date(),
             },
@@ -122,6 +123,7 @@ export async function POST(request: NextRequest) {
             username: loggedInUser.username,
             role: loggedInUser.role,
             library: loggedInUser.library,
+            jti,
         });
 
         const response = NextResponse.json({

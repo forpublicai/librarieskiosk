@@ -11,7 +11,6 @@ import {
     InsufficientCreditsError,
 } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
-import { isR2Enabled } from '@/lib/env';
 import { createPendingVideoSession } from '@/lib/mediaPersistence';
 import modelConfig from '@/config/models.json';
 
@@ -62,23 +61,19 @@ export async function POST(request: NextRequest) {
             durationSec
         );
 
-        let mediaSessionId: string | null = null;
-        if ((!isGuest || isR2Enabled()) && result.runId) {
-            const pending = await createPendingVideoSession({
-                userId: authResult.user.userId,
-                prompt: isGuest ? '' : prompt,
-                runId: result.runId,
-                heldCredits: creditCost,
-                storageProvider: isR2Enabled() ? 'R2' : 'NANOGPT',
-            });
-            mediaSessionId = pending.mediaSessionId;
-        }
+        const pending = await createPendingVideoSession({
+            userId: authResult.user.userId,
+            prompt: isGuest ? '' : prompt,
+            runId: result.runId,
+            heldCredits: creditCost,
+            guestJti: isGuest ? authResult.user.jti : undefined,
+        });
 
         return NextResponse.json({
             runId: result.runId,
             status: result.status,
             creditsUsed: creditCost,
-            mediaSessionId,
+            mediaSessionId: isGuest ? null : pending.mediaSessionId,
             ...(isGuest ? { ephemeral: true } : {}),
         });
     } catch (error) {

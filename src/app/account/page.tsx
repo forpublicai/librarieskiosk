@@ -62,7 +62,6 @@ export default function AccountPage() {
     const [newPassword, setNewPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
     const [pwError, setPwError] = useState('');
-    const [pwSuccess, setPwSuccess] = useState('');
     const [pwLoading, setPwLoading] = useState(false);
 
     const [usage, setUsage] = useState<UsageData | null>(null);
@@ -100,7 +99,6 @@ export default function AccountPage() {
     const handleChangePassword = async (e: FormEvent) => {
         e.preventDefault();
         setPwError('');
-        setPwSuccess('');
 
         if (newPassword !== confirmPassword) {
             setPwError('The two new passwords do not match.');
@@ -120,10 +118,7 @@ export default function AccountPage() {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to change password');
-            setPwSuccess('Use the new password the next time you sign in.');
-            setCurrentPassword('');
-            setNewPassword('');
-            setConfirmPassword('');
+            await logout();
         } catch (err) {
             setPwError(err instanceof Error ? err.message : 'Failed to change password');
         } finally {
@@ -190,7 +185,6 @@ export default function AccountPage() {
                     <section id="panel-password" role="tabpanel" aria-labelledby="tab-password" className="lk-page__narrow">
                         <form className="lk-form" onSubmit={handleChangePassword}>
                             {pwError && <Notice tone="danger" title="Your password did not change">{pwError}</Notice>}
-                            {pwSuccess && <Notice tone="success" title="Your password is changed">{pwSuccess}</Notice>}
                             <TextField
                                 id="cur-pw"
                                 label="Current password"
@@ -203,7 +197,7 @@ export default function AccountPage() {
                             <TextField
                                 id="new-pw"
                                 label="New password"
-                                hint="At least 6 characters."
+                                hint="At least 6 characters. Changing your password signs you out on all devices."
                                 type="password"
                                 value={newPassword}
                                 onChange={(e) => setNewPassword(e.target.value)}
