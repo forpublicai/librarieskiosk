@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type MouseEventHandler, type ReactNode } from 'react';
+import VoiceInput from '@/components/VoiceInput';
 import IconButton from './IconButton';
 import { cx } from './cx';
 
@@ -96,6 +97,7 @@ export default function Composer({
                         }
                     }}
                 />
+                <VoiceInput value={value} onChange={setValue} disabled={busy || disabled} />
                 {busy ? (
                     <IconButton icon="stop" label="Stop" variant="primary" size="lg" onClick={onStop} />
                 ) : (
