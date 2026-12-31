@@ -75,7 +75,7 @@ test('signup works at the default one-session limit', async ({ page }) => {
 
 test('change library capacity, register and reset password', async ({ page }) => {
     await unlock(page);
-    await login(page, 'superadmin');
+    await login(page, 'superadmin', process.env.SUPER_ADMIN_PASSWORD!);
     await expect(page).toHaveURL('/dashboard');
     await visit(page, '/admin/superadmin', 'All libraries');
     const capacity = page.getByLabel('Kiosks at once for Public AI');
@@ -127,10 +127,15 @@ test('patron can recover from failed login and open account', async ({ page, exp
 });
 
 test('Library admin', async ({ page }) => {
-    // Sign in as Salem's guest first, to watch that account from outside Pottsboro.
+    expect((await page.request.get('/?access=' + access)).status()).toBe(200);
+    const legacy = await (await page.request.post('/api/auth/guest')).json();
+    expect(legacy.user).toMatchObject({ username: 'guest', role: 'GUEST', library: 'Guest' });
+    expect(legacy.token).toBeTruthy();
+
+    // Sign in as Salem's guest, to watch that account from outside Pottsboro.
     expect((await page.request.get('/l/salem_city_ut?access=' + access)).status()).toBe(200);
     const salem = await (await page.request.post('/api/auth/guest')).json();
-    expect(salem.user).toMatchObject({ username: 'guest_salem_city_ut', library: 'Salem City, UT', credits: 100 });
+    expect(salem.user).toMatchObject({ username: 'guest_salem_city_ut', role: 'GUEST', library: 'Salem City, UT', credits: 100 });
 
     await unlock(page);
     await login(page, 'admin_pottsboro');
@@ -175,7 +180,7 @@ test('Library admin', async ({ page }) => {
 
 test('All libraries', async ({ page }) => {
     await unlock(page);
-    await login(page, 'superadmin');
+    await login(page, 'superadmin', process.env.SUPER_ADMIN_PASSWORD!);
     await expect(page).toHaveURL('/dashboard');
     await visit(page, '/admin/superadmin', 'All libraries');
     const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
@@ -250,7 +255,7 @@ test('parallel credit decisions pay once and an unfunded request stays pending',
     const guest = await (await api.post('/api/auth/guest')).json();
     const patronHeaders = { Authorization: 'Bearer ' + guest.token };
     const admin = await (await api.post('/api/auth/login', {
-        data: { username: 'admin_tremonton', password: 'test-admin' },
+        data: { username: 'admin_tremonton', password: process.env.ADMIN_PASSWORD_TREMONTON_UT },
     })).json();
     const headers = { Authorization: 'Bearer ' + admin.token };
     const requestCredits = async () => {

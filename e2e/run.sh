@@ -19,11 +19,16 @@ initdb -D "$work/db" -U kiosk --auth-local=trust --auth-host=scram-sha-256 --pwf
 pg_ctl -D "$work/db" -l "$work/postgres.log" -o "-h 127.0.0.1 -k $work -p $dbport" -w start
 export DATABASE_URL="postgresql://kiosk:$password@127.0.0.1:$dbport/postgres"
 export JWT_SECRET=local-only-test-session-signing-key KIOSK_ACCESS_TOKEN=local-test-device
-export ADMIN_PASSWORD=test-admin PATRON_PASSWORD=test-patron USE_R2_PERSISTENCE=false
+export SEED_TARGET=test SEED_TEST_PATRON=true PATRON_PASSWORD=test-patron USE_R2_PERSISTENCE=false
+export SUPER_ADMIN_PASSWORD=test-superadmin ADMIN_PASSWORD_POTTSBORO_TX=test-admin
+for slug in SALEM_CITY_UT TREMONTON_UT SUSSEX_COUNTY_NJ OSTERVILLE_MA SALT_LAKE_CITY_UT \
+    GRAPEVINE_TX ADAMS_PUBLIC_LIBRARY_IN JESSAMINE_COUNTY_KY FORT_WORTH_TX; do
+    export "ADMIN_PASSWORD_${slug}=test-${slug}"
+done
 export NANOGPT_API_KEY=local-test NANOGPT_API_KEY_POTTSBORO_TX=local-branch NEXT_TELEMETRY_DISABLED=1
 export PORT=$(port)
 npm run db:deploy
-# The seed command prints test credentials on stdout.
-npm run db:seed >/dev/null
+node e2e/seed.mjs
+npm run db:seed
 npm run build
 npx playwright test "$@"

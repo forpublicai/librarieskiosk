@@ -22,8 +22,9 @@ export async function POST(request: NextRequest) {
             where: { username: String(username).trim().toLowerCase() },
         });
 
-        const matches = comparePassword(password, user?.passwordHash ?? DUMMY_BCRYPT_HASH);
-        if (!user || !matches) {
+        const eligible = user && user.role !== 'GUEST';
+        const matches = comparePassword(password, eligible ? user.passwordHash : DUMMY_BCRYPT_HASH);
+        if (!eligible || !matches) {
             return NextResponse.json(
                 { error: 'Invalid username or password' },
                 { status: 401 }

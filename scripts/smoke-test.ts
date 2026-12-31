@@ -8,9 +8,10 @@
  * and the database to be seeded.
  */
 
+import 'dotenv/config';
+
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000';
-const PATRON_PASSWORD = process.env.PATRON_PASSWORD || 'patron123';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
+const { PATRON_PASSWORD, ADMIN_PASSWORD_POTTSBORO_TX } = process.env;
 
 interface TestResult {
     name: string;
@@ -33,6 +34,10 @@ async function test(name: string, fn: () => Promise<void>) {
 }
 
 async function main() {
+    if (!PATRON_PASSWORD?.trim() || !ADMIN_PASSWORD_POTTSBORO_TX?.trim()) {
+        console.error('Set PATRON_PASSWORD and ADMIN_PASSWORD_POTTSBORO_TX for the seeded test accounts.');
+        process.exit(1);
+    }
     console.log('\n🧪 Library AI Kiosk — Smoke Tests\n');
     console.log(`Target: ${BASE_URL}\n`);
 
@@ -189,7 +194,7 @@ async function main() {
         const res = await fetch(`${BASE_URL}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'admin_pottsboro', password: ADMIN_PASSWORD }),
+            body: JSON.stringify({ username: 'admin_pottsboro', password: ADMIN_PASSWORD_POTTSBORO_TX }),
         });
         if (!res.ok) throw new Error(`Status ${res.status}`);
         const data = await res.json();
