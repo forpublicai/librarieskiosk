@@ -19,8 +19,8 @@
     "endpoint": "image"
   },
   "video": {
-    "model": "ltx-2-19b",
-    "label": "LTX-2 19B",
+    "model": "lightricks/ltx-2.3/fast",
+    "label": "LTX-2.3 Fast",
     "description": "AI video generation",
     "endpoint": "video"
   },

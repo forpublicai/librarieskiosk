@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import modelConfig from '@/config/models.json';
 import { generateImage, generateMusic, submitVideoGeneration, pollVideoStatus, resolveNanogptAssetUrl, isNanogptHost, NANOGPT_BASE_URL } from './nanogpt';
 
 describe('resolveNanogptAssetUrl', () => {
@@ -37,6 +38,25 @@ describe('provider responses', () => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
         vi.useRealTimers();
+    });
+
+    it.each([6, 10])('sends only the requested video fields for a %i-second clip', async (duration) => {
+        vi.mocked(fetch).mockResolvedValueOnce(Response.json({ runId: 'clip' }));
+        await submitVideoGeneration('A penguin on ice', modelConfig.video.model, 'test-key', duration);
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        const [url, options] = vi.mocked(fetch).mock.calls[0];
+        expect(url).toBe('https://nano-gpt.com/api/generate-video');
+        expect(options?.method).toBe('POST');
+        expect(options?.headers).toEqual({ 'x-api-key': 'test-key', 'Content-Type': 'application/json' });
+        expect(JSON.parse(String(options?.body))).toStrictEqual({
+            prompt: 'A penguin on ice',
+            model: 'lightricks/ltx-2.3/fast',
+            showExplicitContent: false,
+            duration: String(duration),
+            aspect_ratio: '16:9',
+            resolution: '720p',
+        });
     });
 
     it.each([
