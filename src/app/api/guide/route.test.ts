@@ -116,7 +116,7 @@ describe('POST /api/guide', () => {
         });
         expect(chatComplete).toHaveBeenCalledOnce();
         expect(logUsage).toHaveBeenCalledWith(
-            'user_1',
+            authUser,
             'guide',
             expect.any(String),
             'what is a prompt',

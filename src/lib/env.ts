@@ -89,11 +89,7 @@ export function getR2Env(): R2Env {
         bucket: readRequired('R2_BUCKET'),
         accessKeyId: readRequired('R2_ACCESS_KEY_ID'),
         secretAccessKey: readRequired('R2_SECRET_ACCESS_KEY'),
-        // 24 hours. Safe for private content — URLs are still bound to the
-        // object and R2 credentials. Lowers refresh round-trips dramatically
-        // for users who leave a kiosk tab open. Override via env for stricter
-        // policies.
-        signedUrlTtlSeconds: readNumber('R2_SIGNED_URL_TTL_SECONDS', 86400),
+        signedUrlTtlSeconds: readNumber('R2_SIGNED_URL_TTL_SECONDS', 900),
         maxUploadBytes: getMaxUploadBytes(),
     };
     return cached;

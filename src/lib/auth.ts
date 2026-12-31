@@ -102,6 +102,14 @@ export async function requireActiveSession(
     return result;
 }
 
+export async function requirePersonalAuth(request: NextRequest) {
+    const result = await requireAuth(request);
+    if (isAuthResult(result) && result.user.role === 'GUEST') {
+        return NextResponse.json({ error: 'Personal account required' }, { status: 403 });
+    }
+    return result;
+}
+
 export async function requireAdmin(
     request: NextRequest
 ): Promise<{ user: TokenPayload } | NextResponse> {

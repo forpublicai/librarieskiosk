@@ -22,7 +22,7 @@ import {
     mimeGlobForMode,
 } from './storage';
 import { getMediaReadUrl } from './mediaUrlCache';
-import { getDownloadProxyAllowedHosts, resetR2EnvCache } from './env';
+import { getDownloadProxyAllowedHosts, getR2Env, resetR2EnvCache } from './env';
 
 describe('storage download helpers', () => {
     beforeEach(() => {
@@ -36,6 +36,15 @@ describe('storage download helpers', () => {
         process.env.R2_SECRET_ACCESS_KEY = 'secret';
         process.env.R2_MAX_UPLOAD_BYTES = '1048576';
         resetR2EnvCache();
+    });
+
+    it('defaults signed URLs to 15 minutes and honors an explicit lifetime', () => {
+        vi.stubEnv('R2_SIGNED_URL_TTL_SECONDS', undefined);
+        expect(getR2Env().signedUrlTtlSeconds).toBe(900);
+        resetR2EnvCache();
+        vi.stubEnv('R2_SIGNED_URL_TTL_SECONDS', '1800');
+        expect(getR2Env().signedUrlTtlSeconds).toBe(1800);
+        vi.unstubAllEnvs();
     });
 
     it('maps music mode to audio MIME globs', () => {

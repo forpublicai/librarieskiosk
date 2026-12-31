@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
 import { getNanogptKey, isNanogptHost } from '@/lib/nanogpt';
 import { getDownloadProxyAllowedHosts, DownloadProxyConfigError } from '@/lib/env';
 import {
@@ -31,7 +31,7 @@ import {
  *    header attached. Pays Vercel bandwidth. Used only as a fallback so the
  *    download UX stays consistent across all sessions.
  *
- * Auth: requires a valid JWT (`requireAuth`). Ownership-check ensures only the
+ * Auth: requires a valid JWT (`requirePersonalAuth`). Ownership-check ensures only the
  * session's owner can download. We intentionally don't use `requireActiveSession`
  * here so a stale patron click that just barely missed the 10-min idle window
  * doesn't fail loudly on a click that doesn't write any state.
@@ -40,7 +40,7 @@ export async function GET(
     request: NextRequest,
     context: { params: Promise<{ id: string }> }
 ) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const { id } = await context.params;

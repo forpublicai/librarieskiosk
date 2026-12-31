@@ -27,7 +27,7 @@ import {
  *
  * Guest sessions:
  * - Share a single database account per library (for credit tracking & weekly resets)
- * - Do not persist conversations, usage logs, or content
+ * - Count usage without saving prompts or conversations
  * - Have a max 8-hour session before auto-logout
  * - Can be used concurrently by multiple kiosk users
  */

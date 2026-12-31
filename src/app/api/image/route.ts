@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
                 throw error;
             }
             const model = modelConfig.image.model;
-            await logUsage(authResult.user.userId, 'image', model, prompt, creditCost);
+            await logUsage(authResult.user, 'image', model, prompt, creditCost);
             const result = await generateImage(prompt, model, getNanogptKey(authResult.user.library));
             // Return provider URL directly without R2 persistence
             return NextResponse.json({
@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
         }
 
         const model = modelConfig.image.model;
-        await logUsage(authResult.user.userId, 'image', model, prompt, creditCost);
+        await logUsage(authResult.user, 'image', model, prompt, creditCost);
 
         const result = await generateImage(prompt, model, getNanogptKey(authResult.user.library));
 

@@ -2,14 +2,21 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
 import { deleteObject } from '@/lib/storage';
+
+// Only deletion is supported on this path. Reads use the list and URL routes.
+export async function GET(request: NextRequest) {
+    const authResult = await requirePersonalAuth(request);
+    if (!isAuthResult(authResult)) return authResult;
+    return new NextResponse(null, { status: 405, headers: { Allow: 'DELETE' } });
+}
 
 export async function DELETE(
     request: NextRequest,
     context: { params: Promise<{ id: string }> }
 ) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const { id } = await context.params;

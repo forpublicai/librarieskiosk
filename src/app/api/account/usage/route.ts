@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
 
 // GET /api/account/usage — per-user credit spend history (self)
 export async function GET(request: NextRequest) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const userId = authResult.user.userId;

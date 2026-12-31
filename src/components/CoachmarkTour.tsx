@@ -122,8 +122,7 @@ export default function CoachmarkTour({ tool }: { tool: string }) {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const hasTour = (TOURS[tool] ?? []).length > 0;
 
-  // Key by username so each patron gets their own tour state, persists across sessions
-  const storageKey = `cm_${user?.username ?? 'anon'}_${tool}`;
+  const storageKey = `cm_${tool}`;
 
   // Only steps whose target is on screen now. Hidden targets (the sidebar
   // drawer on a phone, the guide button inside the header menu) are skipped.
@@ -140,7 +139,7 @@ export default function CoachmarkTour({ tool }: { tool: string }) {
 
   useEffect(() => {
     if (!hasTour || !user) return;
-    if (localStorage.getItem(storageKey)) return;
+    if (sessionStorage.getItem(storageKey)) return;
     const t = setTimeout(start, 500);
     return () => clearTimeout(t);
   }, [hasTour, user, storageKey, start]);
@@ -205,7 +204,7 @@ export default function CoachmarkTour({ tool }: { tool: string }) {
 
   const dismiss = useCallback(() => {
     setVisible(false);
-    localStorage.setItem(storageKey, 'true');
+    sessionStorage.setItem(storageKey, 'true');
     restoreFocus();
   }, [storageKey, restoreFocus]);
 

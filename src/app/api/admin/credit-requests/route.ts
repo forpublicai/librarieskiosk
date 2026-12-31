@@ -24,7 +24,10 @@ export async function GET(request: NextRequest) {
     const requests = await prisma.creditRequest.findMany({
         where: {
             status: 'PENDING',
-            user: isSystemAdmin ? {} : { library: admin.library },
+            user: {
+                role: { not: 'GUEST' },
+                library: isSystemAdmin ? undefined : admin.library,
+            },
         },
         include: {
             user: {
@@ -53,7 +56,7 @@ export async function PATCH(request: NextRequest) {
         }
 
         const creditReq = await prisma.creditRequest.findUnique({
-            where: { id: requestId },
+            where: { id: requestId, user: { role: { not: 'GUEST' } } },
             include: { user: { select: { id: true, library: true } } },
         });
 

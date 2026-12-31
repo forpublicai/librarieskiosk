@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
         prisma: {
             $transaction: vi.fn(async (callback: (txArg: typeof tx) => unknown) => callback(tx)),
             $executeRawUnsafe: vi.fn(),
+            usageLog: { create: vi.fn() },
             mediaSession: {
                 findMany: vi.fn(),
             },
@@ -35,10 +36,26 @@ vi.mock('./creditRenewalWindow', async (importOriginal) => {
     };
 });
 
-import { refundCredits, settleCreditHold, sweepStaleCreditHolds } from './credits';
+import { logUsage, refundCredits, settleCreditHold, sweepStaleCreditHolds } from './credits';
 
 beforeEach(() => {
     vi.clearAllMocks();
+});
+
+describe('logUsage', () => {
+    it.each(['cme42j38z0001', 'guest'])('counts guest usage without prompts for %s', async userId => {
+        await logUsage({ userId, role: 'GUEST' }, 'video', 'model', 'private text', 25);
+        expect(mocks.prisma.usageLog.create).toHaveBeenCalledWith({
+            data: { userId, mode: 'video', model: 'model', prompt: '', creditsUsed: 25 },
+        });
+    });
+
+    it('retains the first 500 characters for a personal account', async () => {
+        await logUsage({ userId: 'cme42j38z0001', role: 'PATRON' }, 'chat', 'model', 'x'.repeat(501), 0);
+        expect(mocks.prisma.usageLog.create).toHaveBeenCalledWith({
+            data: { userId: 'cme42j38z0001', mode: 'chat', model: 'model', prompt: 'x'.repeat(500), creditsUsed: 0 },
+        });
+    });
 });
 
 describe('refundCredits', () => {

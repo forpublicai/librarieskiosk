@@ -2,7 +2,8 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { requireAuth, isAuthResult } from '@/lib/auth';
+import { requirePersonalAuth, isAuthResult } from '@/lib/auth';
+import { getR2Env } from '@/lib/env';
 import { getMediaReadUrl } from '@/lib/mediaUrlCache';
 import { generateSignedGetUrl, extensionForMime } from '@/lib/storage';
 import type { MediaMode } from '@/lib/storage';
@@ -20,7 +21,7 @@ export async function GET(
     request: NextRequest,
     context: { params: Promise<{ id: string }> }
 ) {
-    const authResult = await requireAuth(request);
+    const authResult = await requirePersonalAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
     const { id } = await context.params;
@@ -70,7 +71,7 @@ export async function GET(
             return NextResponse.json({
                 url,
                 direct: true,
-                expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+                expiresAt: new Date(Date.now() + getR2Env().signedUrlTtlSeconds * 1000).toISOString(),
                 mimeType: session.mimeType,
                 mode: session.mode,
                 filename,

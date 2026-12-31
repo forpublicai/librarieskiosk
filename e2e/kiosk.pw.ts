@@ -253,7 +253,15 @@ test('parallel credit decisions pay once and an unfunded request stays pending',
     await unlock(page, 'tremonton_ut');
     const api = page.request;
     const guest = await (await api.post('/api/auth/guest')).json();
-    const patronHeaders = { Authorization: 'Bearer ' + guest.token };
+    const refused = await api.post('/api/credit-requests', {
+        headers: { Authorization: 'Bearer ' + guest.token }, data: { amount: 25 },
+    });
+    expect(refused.status()).toBe(403);
+    const signup = page.waitForResponse('**/api/auth/signup').then(response => response.json());
+    await register(page, 'Tremonton, UT', 'creditreader');
+    const patron = await signup;
+    expect(patron.user).toMatchObject({ role: 'PATRON', credits: 100 });
+    const patronHeaders = { Authorization: 'Bearer ' + patron.token };
     const admin = await (await api.post('/api/auth/login', {
         data: { username: 'admin_tremonton', password: process.env.ADMIN_PASSWORD_TREMONTON_UT },
     })).json();
@@ -267,7 +275,7 @@ test('parallel credit decisions pay once and an unfunded request stays pending',
         headers, data: { requestId, action: 'APPROVED' },
     });
     const grant = (amount: number, expectedPool?: number) => api.post('/api/admin/credit-pool', {
-        headers, data: { userId: guest.user.id, amount, expectedPool },
+        headers, data: { userId: patron.user.id, amount, expectedPool },
     });
     const id = await requestCredits();
     const approvals = await Promise.all([decide(id), decide(id)]);

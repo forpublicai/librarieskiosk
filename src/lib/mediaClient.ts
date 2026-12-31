@@ -1,7 +1,7 @@
 /**
  * Client-side helpers for working with R2-backed media sessions.
  *
- * Generation routes return a presigned URL that expires (default 1 hour). If a
+ * Generation routes return a presigned URL that expires (default 15 minutes). If a
  * kiosk tab is left idle past the TTL, <img>/<audio>/<video> tags will 403.
  * The pages call `refreshMediaUrl(sessionId, token)` from their onError
  * handler to swap in a fresh URL without a page reload.
@@ -12,6 +12,8 @@
  * (so logout invalidates). Stored under a dedicated key so it doesn't
  * collide with app state.
  */
+
+import { TOKEN_KEY } from '@/lib/browserSession';
 
 const CACHE_KEY_PREFIX = 'mediaUrlCache:v1:';
 const REFRESH_MARGIN_MS = 5 * 60 * 1000; // treat URL as dead 5 min before actual expiry
@@ -74,6 +76,8 @@ function writeCache(sessionId: string, token: string, fresh: RefreshedMedia): vo
     const expiresAtMs = Date.parse(fresh.expiresAt);
     if (!Number.isFinite(expiresAtMs)) return;
     try {
+        // A refresh can finish after sign-out or a change of patron.
+        if (localStorage.getItem(TOKEN_KEY) !== token) return;
         const entry: CachedEntry = {
             url: fresh.url,
             thumbnailUrl: fresh.thumbnailUrl,
@@ -152,7 +156,7 @@ export async function downloadMedia(params: {
     const { sessionId, token, fallbackUrl, fallbackFilename, mode } = params;
 
     // Layer 1 + 3a — patron with a MediaSession row.
-    if (sessionId && token) {
+    if (sessionId && !sessionId.startsWith('guest_') && token) {
         try {
             const res = await fetch(
                 `/api/media-sessions/${sessionId}/url?download=true`,
@@ -227,6 +231,7 @@ export async function refreshMediaUrl(
     token: string,
     options: { force?: boolean } = {}
 ): Promise<RefreshedMedia | null> {
+    if (sessionId.startsWith('guest_')) return null;
     if (!options.force) {
         const cached = readCache(sessionId, token);
         if (cached) return cached;

@@ -98,8 +98,8 @@ test('idle tabs warn at 9 minutes, keep going on request and end at 10', async (
         await expect(tab.locator('h1')).toHaveText('Sign in');
         await expect(idleWarning(tab)).toBeHidden();
         expect(await tab.evaluate(() => [
-            ...Object.keys(localStorage).filter(key => key === 'kiosk_token' || key === 'kiosk_last_activity'),
-            ...Object.keys(sessionStorage).filter(key => key.startsWith('kiosk_guest_')),
+            ...Object.keys(localStorage).filter(key => key !== 'theme'),
+            ...Object.keys(sessionStorage),
         ])).toEqual([]);
     }
 

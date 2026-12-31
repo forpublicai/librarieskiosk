@@ -4,10 +4,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useRouter } from 'next/navigation';
 import IdleWarning from '@/components/IdleWarning';
 import { useIdleSession } from '@/hooks/useIdleSession';
-import { clearCachedMediaUrls } from '@/lib/mediaClient';
-import { clearAllGuestState } from '@/lib/guestSession';
-import { guideTierKey, LEGACY_GUIDE_TIER_KEY } from '@/lib/guideConstants';
-import { LAST_ACTIVITY_KEY, recordActivity } from '@/lib/idleSession';
+import { clearBrowserSession, TOKEN_KEY } from '@/lib/browserSession';
+import { recordActivity } from '@/lib/idleSession';
 import { SESSION_STARTED_KEY } from '@/lib/survey';
 
 interface User {
@@ -33,7 +31,6 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const TOKEN_KEY = 'kiosk_token';
 const HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -43,12 +40,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const hadActivityRef = useRef(false);
 
-    /** Forget the session in this tab only. */
-    const clearTab = useCallback(() => {
+    const clearTab = useCallback((endedToken: string | null) => {
         setUser(null);
         setToken(null);
-        clearAllGuestState();
-        clearCachedMediaUrls();
+        clearBrowserSession(endedToken);
         router.push('/');
     }, [router]);
 
@@ -58,7 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         if (!token) return;
         const syncSession = () => {
-            if (localStorage.getItem(TOKEN_KEY) !== token) clearTab();
+            if (localStorage.getItem(TOKEN_KEY) !== token) clearTab(token);
         };
         window.addEventListener('storage', syncSession);
         window.addEventListener('pageshow', syncSession);
@@ -94,14 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Someone may have signed in again while this waited. Leave them alone.
         const current = localStorage.getItem(TOKEN_KEY);
         if (current && current !== token) return;
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(LAST_ACTIVITY_KEY);
-        localStorage.removeItem(SESSION_STARTED_KEY);
-        localStorage.removeItem(LEGACY_GUIDE_TIER_KEY);
-        if (user?.role === 'GUEST') {
-            localStorage.removeItem(guideTierKey(user, token));
-        }
-        clearTab();
+        clearTab(token);
     }, [user, token, clearTab]);
 
     const isPatron = user?.role === 'PATRON';
@@ -163,9 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setUser(data.user);
             } else if (res.status < 500) {
                 // 4xx — server says this token is definitively bad. Tear down.
-                localStorage.removeItem(TOKEN_KEY);
-                localStorage.removeItem(SESSION_STARTED_KEY);
-                clearTab();
+                clearTab(authToken);
             }
             // 5xx — transient server issue; leave auth state alone so the
             // next mount can retry. Don't burn the ActiveSession row.

@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
         ];
 
         const lastMessage = messages[messages.length - 1]?.content || '';
-        await logUsage(authResult.user.userId, 'code', model, lastMessage, creditCost);
+        await logUsage(authResult.user, 'code', model, lastMessage, creditCost);
 
         const stream = await chatStream(fullMessages, model, getNanogptKey(authResult.user.library));
 
