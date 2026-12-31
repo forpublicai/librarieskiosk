@@ -1,6 +1,14 @@
+import { NextRequest } from 'next/server';
+import { GET as openClip } from '@/app/api/media-sessions/[id]/url/route';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('./auth', () => ({
+    requirePersonalAuth: () => ({ user: { userId: 'reader' } }),
+    isAuthResult: () => true,
+}));
+vi.mock('./mediaPersistence', () => ({ finalizeVideoUpload: mocks.upload }));
+vi.mock('./env', () => ({ isR2Enabled: mocks.enabled }));
 vi.mock('./nanogpt', () => ({ getNanogptKey: vi.fn(), pollVideoStatus: vi.fn() }));
 import { getNanogptKey, pollVideoStatus } from './nanogpt';
 
@@ -11,12 +19,15 @@ const mocks = vi.hoisted(() => {
     };
     return {
         tx,
+        upload: vi.fn(),
+        enabled: vi.fn(),
         prisma: {
             $transaction: vi.fn(async (callback: (txArg: typeof tx) => unknown) => callback(tx)),
             $executeRawUnsafe: vi.fn(),
             usageLog: { create: vi.fn() },
             mediaSession: {
                 findMany: vi.fn(),
+                findUnique: vi.fn(),
             },
         },
     };
@@ -173,20 +184,66 @@ describe('settleCreditHold', () => {
 
 describe('sweepStaleCreditHolds', () => {
     const row = (id: string, ageMinutes = 45) => ({
-        id, providerRunId: `run_${id}`, user: { library: 'Pottsboro, TX' },
+        id, userId: 'reader', providerRunId: `run_${id}`, user: { library: 'Pottsboro, TX', role: 'PATRON' },
         createdAt: new Date(Date.now() - ageMinutes * 60_000),
     });
 
-    it('charges completed videos even beyond the cutoff, using the owning library key', async () => {
-        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([row('done', 300)]);
+    const videoUrl = 'https://provider.test/finished.mp4';
+
+    it.each([false, true])('charges a completed video beyond the cutoff and opens it from history (storage %s)', async enabled => {
+        const clip = { ...row('done', 300), storageStatus: 'PENDING', resultUrl: null };
+        mocks.enabled.mockReturnValue(enabled);
+        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([clip]);
+        mocks.prisma.mediaSession.findUnique.mockResolvedValueOnce(clip);
         vi.mocked(getNanogptKey).mockReturnValue('branch-key');
-        vi.mocked(pollVideoStatus).mockResolvedValueOnce({ status: 'COMPLETED' });
+        vi.mocked(pollVideoStatus).mockResolvedValueOnce({ status: 'COMPLETED', videoUrl });
         mocks.tx.$queryRawUnsafe.mockResolvedValueOnce([{ heldCredits: 15, userId: 'reader' }]);
+        mocks.tx.$executeRawUnsafe.mockImplementationOnce((sql, id, url) => {
+            expect(id).toBe(clip.id);
+            expect(sql).toContain('"resultUrl" = COALESCE($2, "resultUrl")');
+            expect(sql).toContain('"sourceProviderUrl" = COALESCE($2, "sourceProviderUrl")');
+            Object.assign(clip, { resultUrl: url, storageStatus: 'PAID' });
+            return 1;
+        });
 
         expect(await sweepStaleCreditHolds(30)).toBe(0);
         expect(getNanogptKey).toHaveBeenCalledWith('Pottsboro, TX');
         expect(pollVideoStatus).toHaveBeenCalledWith('run_done', 'branch-key');
-        expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("'PAID'"), 'done');
+        expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("'PAID'"), 'done', videoUrl);
+        if (enabled) {
+            expect(mocks.upload).toHaveBeenCalledExactlyOnceWith({
+                userId: 'reader', mediaSessionId: 'done', providerVideoUrl: videoUrl, apiKey: 'branch-key',
+            });
+            expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledBefore(mocks.upload);
+        } else {
+            expect(mocks.upload).not.toHaveBeenCalled();
+        }
+
+        const response = await openClip(new NextRequest('https://kiosk.test/api/media-sessions/done/url'), {
+            params: Promise.resolve({ id: clip.id }),
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ url: videoUrl });
+    });
+
+    it('waits for the completed clip link before charging', async () => {
+        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([row('waiting')]);
+        vi.mocked(pollVideoStatus).mockResolvedValueOnce({ status: 'COMPLETED' });
+        expect(await sweepStaleCreditHolds(30)).toBe(0);
+        expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+        expect(mocks.upload).not.toHaveBeenCalled();
+    });
+
+    it('neither stores guest links nor uploads after losing a settlement race', async () => {
+        const guest = row('guest');
+        guest.user.role = 'GUEST';
+        mocks.enabled.mockReturnValue(true);
+        mocks.prisma.mediaSession.findMany.mockResolvedValueOnce([guest, row('lost')]);
+        vi.mocked(pollVideoStatus).mockResolvedValue({ status: 'COMPLETED', videoUrl });
+        mocks.tx.$queryRawUnsafe.mockResolvedValueOnce([{ heldCredits: 15, userId: 'guest', guest: true }]).mockResolvedValueOnce([]);
+        expect(await sweepStaleCreditHolds(30)).toBe(0);
+        expect(mocks.tx.$executeRawUnsafe).toHaveBeenCalledExactlyOnceWith('DELETE FROM "MediaSession" WHERE "id" = $1', 'guest');
+        expect(mocks.upload).not.toHaveBeenCalled();
     });
 
     it('retains pending and unreachable jobs until four hours, then refunds each once', async () => {

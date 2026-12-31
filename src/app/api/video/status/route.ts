@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
         const apiKey = getNanogptKey(library);
         const status = await pollVideoStatus(runId, apiKey);
         const normalized = status.status.toUpperCase();
-        if (normalized !== 'COMPLETED') {
+        if (normalized !== 'COMPLETED' || !status.videoUrl) {
             if (normalized === 'FAILED' || normalized === 'CANCELED') {
                 await settleCreditHold(row.id, 'refund');
             }
@@ -59,8 +59,8 @@ export async function GET(request: NextRequest) {
             if (!paid) return notFound();
         }
 
-        if (isGuest || !status.videoUrl) {
-            return NextResponse.json({ ...status, ...(isGuest ? { ephemeral: true } : {}) });
+        if (isGuest) {
+            return NextResponse.json({ ...status, ephemeral: true });
         }
         if (!isR2Enabled()) {
             await prisma.mediaSession.updateMany({

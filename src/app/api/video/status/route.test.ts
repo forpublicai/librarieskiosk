@@ -42,6 +42,13 @@ describe('video status', () => {
         expect(mocks.poll).not.toHaveBeenCalled();
     });
 
+    it('leaves a completed job on hold until the provider supplies the clip', async () => {
+        mocks.poll.mockResolvedValue({ status: 'COMPLETED' });
+        expect(await (await check()).json()).toEqual({ status: 'COMPLETED' });
+        expect(mocks.settle).not.toHaveBeenCalled();
+        expect(mocks.upload).not.toHaveBeenCalled();
+    });
+
     it('never delivers or uploads if a sweep refunded during polling', async () => {
         mocks.enabled.mockReturnValue(true);
         mocks.settle.mockResolvedValue(false);

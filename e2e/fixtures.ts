@@ -37,10 +37,13 @@ export const test = base.extend<{ expected: Set<string> }>({
             const failure = response.status() + ' ' + url.pathname;
             if (!expected.delete(failure)) errors.push(failure);
         });
-        await use(expected);
-        expect(errors).toEqual([]);
-        expect([...expected]).toEqual([]);
-        if (new URL(page.url()).origin === baseURL) await endVisit(page);
+        try {
+            await use(expected);
+            expect(errors).toEqual([]);
+            expect([...expected]).toEqual([]);
+        } finally {
+            if (new URL(page.url()).origin === baseURL) await endVisit(page);
+        }
     }, { auto: true }],
 });
 

@@ -10,6 +10,7 @@ import { POST as login } from './login/route';
 import { POST as signup } from './signup/route';
 import { POST as guest } from './guest/route';
 import { POST as logout } from './logout/route';
+import { POST as cleanup } from './cleanup/route';
 import { POST as heartbeat } from './heartbeat/route';
 import { POST as changePassword } from './change-password/route';
 import { POST as resetPassword } from './forgot-password/reset/route';
@@ -18,6 +19,8 @@ vi.mock('server-only', () => ({}));
 const db = vi.hoisted(() => {
     process.env.JWT_SECRET = 'unit-test-signing-key';
     return {
+        $transaction: vi.fn(),
+        mediaSession: { deleteMany: vi.fn() },
         activeSession: { findUnique: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
         user: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
         library: { findUnique: vi.fn() },
@@ -58,6 +61,28 @@ describe('live authorization', () => {
         for (const handler of [usage, conversations, media, requests, accounts, heartbeat]) {
             expect((await handler(request(token))).status).toBe(401);
         }
+    });
+
+    it.each([1, 0])('cleans up only settled guest holds even if logout runs first (%i active)', async count => {
+        const token = await signToken({ ...claims, role: 'GUEST' });
+        const revoke = Promise.resolve({ count });
+        const remove = Promise.resolve({ count: 1 });
+        db.activeSession.deleteMany.mockReturnValue(revoke);
+        db.mediaSession.deleteMany.mockReturnValue(remove);
+        db.$transaction.mockImplementation(operations => Promise.all(operations));
+
+        expect((await logout(request(token))).status).toBe(200);
+        expect(db.activeSession.deleteMany).toHaveBeenCalledWith({ where: { jti: 'visit' } });
+        expect(db.mediaSession.deleteMany).toHaveBeenCalledWith({
+            where: { userId: account.id, id: { startsWith: 'guest-visit-' }, heldCredits: null },
+        });
+        expect(db.$transaction).toHaveBeenCalledWith([revoke, remove]);
+
+        db.activeSession.findUnique.mockResolvedValue(null);
+        const late = await cleanup(request('', { token }));
+        expect(late.status).toBe(200);
+        expect(await late.json()).toEqual({ cleaned: 0 });
+        expect(db.mediaSession.deleteMany).toHaveBeenCalledTimes(1);
     });
 
     it('uses current privileges and checks both the session owner and idle boundary', async () => {

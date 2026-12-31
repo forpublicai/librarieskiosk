@@ -12,16 +12,27 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ ok: true });
         }
 
-        let jti: string | undefined;
+        let payload;
         try {
-            const payload = await verifyToken(token);
-            jti = payload.jti;
+            payload = await verifyToken(token);
         } catch {
             return NextResponse.json({ ok: true });
         }
 
-        if (jti) {
-            await prisma.activeSession.deleteMany({ where: { jti } });
+        const { jti, userId, role } = payload;
+        if (!jti || !userId) return NextResponse.json({ ok: true });
+
+        const revoke = prisma.activeSession.deleteMany({ where: { jti } });
+        if (role === 'GUEST') {
+            // The visit may already have timed out. Keep outstanding holds for the sweep.
+            await prisma.$transaction([
+                revoke,
+                prisma.mediaSession.deleteMany({
+                    where: { userId, id: { startsWith: `guest-${jti}-` }, heldCredits: null },
+                }),
+            ]);
+        } else {
+            await revoke;
         }
         return NextResponse.json({ ok: true });
     } catch (error) {
