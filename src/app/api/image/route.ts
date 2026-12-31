@@ -2,6 +2,9 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireActiveSession, isAuthResult } from '@/lib/auth';
+import { privacyResponse } from '@/lib/promptPrivacy';
+import { readVisualPrompt } from '@/lib/generationInput';
+import { limitGeneration } from '@/lib/rateLimit';
 import { generateImage, getNanogptKey } from '@/lib/nanogpt';
 import { deductCredits, logUsage, calculateCredits, InsufficientCreditsError } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
@@ -16,16 +19,19 @@ export async function POST(request: NextRequest) {
     const statusCheck = await requireApproved(authResult.user.userId);
     if (statusCheck) return statusCheck;
 
+    const body = await readVisualPrompt(request);
+    if (body instanceof NextResponse) return body;
+    const { prompt } = body;
+    const blocked = await limitGeneration(authResult.user);
+    if (blocked) return blocked;
+
+    const key = getNanogptKey(authResult.user.library);
+    const stop = await privacyResponse(request, [prompt], key);
+    if (stop) return stop;
+
     // Guest accounts have ephemeral sessions; no R2 storage
     if (authResult.user.role === 'GUEST') {
         try {
-            const { prompt } = await request.json();
-            if (!prompt || typeof prompt !== 'string') {
-                return NextResponse.json(
-                    { error: 'Prompt is required' },
-                    { status: 400 }
-                );
-            }
             const creditCost = calculateCredits('image');
             try {
                 await deductCredits(authResult.user.userId, creditCost);
@@ -37,7 +43,7 @@ export async function POST(request: NextRequest) {
             }
             const model = modelConfig.image.model;
             await logUsage(authResult.user, 'image', model, prompt, creditCost);
-            const result = await generateImage(prompt, model, getNanogptKey(authResult.user.library));
+            const result = await generateImage(prompt, model, key);
             // Return provider URL directly without R2 persistence
             return NextResponse.json({
                 url: result.url,
@@ -54,15 +60,6 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-        const { prompt } = await request.json();
-
-        if (!prompt || typeof prompt !== 'string') {
-            return NextResponse.json(
-                { error: 'Prompt is required' },
-                { status: 400 }
-            );
-        }
-
         const creditCost = calculateCredits('image');
 
         try {
@@ -77,7 +74,7 @@ export async function POST(request: NextRequest) {
         const model = modelConfig.image.model;
         await logUsage(authResult.user, 'image', model, prompt, creditCost);
 
-        const result = await generateImage(prompt, model, getNanogptKey(authResult.user.library));
+        const result = await generateImage(prompt, model, key);
 
         if (!isR2Enabled()) {
             const mediaSessionId = await saveProviderResult(authResult.user.userId, 'image', prompt, result.url);

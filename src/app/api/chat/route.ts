@@ -5,6 +5,7 @@ import { requireActiveSession, isAuthResult } from '@/lib/auth';
 import { chatStream, getNanogptKey } from '@/lib/nanogpt';
 import { logUsage } from '@/lib/credits';
 import { requireApproved } from '@/lib/status';
+import { privacyResponse } from '@/lib/promptPrivacy';
 import { limitGeneration } from '@/lib/rateLimit';
 import { messageLimits } from '@/lib/messageLimits';
 import { readMessages } from '@/lib/generationInput';
@@ -23,11 +24,15 @@ export async function POST(request: NextRequest) {
         const blocked = await limitGeneration(authResult.user);
         if (blocked) return blocked;
 
+        const key = getNanogptKey(authResult.user.library);
+        const lastMessage = messages[messages.length - 1].content;
+        const stop = await privacyResponse(request, [lastMessage], key);
+        if (stop) return stop;
+
         const model = modelConfig.chat.model;
-        const lastMessage = messages[messages.length - 1]?.content || '';
         await logUsage(authResult.user, 'chat', model, lastMessage, 0);
 
-        const stream = await chatStream(messages, model, getNanogptKey(authResult.user.library), messageLimits.chat.maxTokens);
+        const stream = await chatStream(messages, model, key, messageLimits.chat.maxTokens);
 
         return new Response(stream, {
             headers: {

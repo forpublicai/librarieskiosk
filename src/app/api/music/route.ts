@@ -17,6 +17,7 @@ import { deductCredits, refundCredits, logUsage, calculateCredits, InsufficientC
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
 import { saveProviderResult, persistMusicResult } from '@/lib/mediaPersistence';
+import { privacyResponse } from '@/lib/promptPrivacy';
 import { limitGeneration } from '@/lib/rateLimit';
 import { readGenerationBody } from '@/lib/generationInput';
 import modelConfig from '@/config/models.json';
@@ -58,6 +59,10 @@ export async function POST(request: NextRequest) {
         const blocked = await limitGeneration(authResult.user);
         if (blocked) return blocked;
 
+        const key = getNanogptKey(authResult.user.library);
+        const stop = await privacyResponse(request, [prompt, lyrics], key);
+        if (stop) return stop;
+
         const durationSec = Math.max(10, Math.min(300, Number(duration) || 10));
         creditCost = calculateCredits('music', durationSec);
 
@@ -75,7 +80,7 @@ export async function POST(request: NextRequest) {
         const model = modelConfig.music.model;
         await logUsage(authResult.user, 'music', model, prompt, creditCost);
 
-        const result = await generateMusic(prompt, lyrics, model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
+        const result = await generateMusic(prompt, lyrics, model, key, durationSec, MUSIC_POLL_BUDGET_MS);
 
         const guest = authResult.user.role === 'GUEST';
         if (guest || !isR2Enabled()) {
