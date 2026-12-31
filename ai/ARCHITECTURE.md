@@ -19,7 +19,7 @@ When adding architectural notes, follow the LEARNINGS scope ladder (see [LEARNIN
 │  Next.js App Router (Vercel)                                 │
 │                                                              │
 │  middleware.ts → kiosk_access cookie gate (HTML 403)         │
-│  /l/[slug]      → kiosk_library cookie + redirect to /       │
+│  /l/[slug]      → validate library + redirect to /           │
 │  /api/auth/*    → JWT issue/verify, ActiveSession            │
 │  /api/{mode}    → credit deduct, usage log, NanoGPT call,    │
 │                   optional R2 persistence                    │
@@ -45,7 +45,7 @@ When adding architectural notes, follow the LEARNINGS scope ladder (see [LEARNIN
                       └─────────────────────────────────────┘
 ```
 
-Single Next.js deployment serves all libraries. Per-library identity is established by the kiosk's start URL (`/l/<slug>`), which sets a long-lived (8h) `kiosk_library` cookie. From that point on every guest login, generation call, and credit deduction is library-scoped through the cookie → `User.library` → slug → env-var chain.
+Single Next.js deployment serves all libraries. Per-library identity is established by the kiosk's start URL (`/l/<slug>?access=<token>`), which signs the slug into the 8h `kiosk_access` cookie. From that point on every guest login, generation call, and credit deduction is library-scoped through the cookie → `User.library` → slug → env-var chain.
 
 Weekly credit renewal is the one scheduled app maintenance path: Vercel cron calls `/api/cron/renew-credits` at the Monday 12:00am America/Chicago boundary (via UTC schedules that cover Central Standard and Daylight Time). The endpoint is guarded by `CRON_SECRET`, and normal login/read/generation/admin paths still run the same reset helpers as a fallback if cron is delayed or missed.
 
@@ -57,12 +57,12 @@ Weekly credit renewal is the one scheduled app maintenance path: Vercel cron cal
 |------|------------|-------------|-------------|---------------|----------|
 | `SUPER_ADMIN` | seed only | yes | bypass | bypass | no row |
 | `ADMIN`       | seed / super-admin tooling | yes | bypass | bypass | no row |
-| `PATRON`      | self-signup | yes | enforced (`PENDING` blocks generation) | enforced | `ActiveSession` row |
+| `PATRON`      | self-signup | yes | enforced (`PENDING` blocks generation) | approved login only | `ActiveSession` row after approval and login |
 | `GUEST`       | seed (one per library + legacy `guest`) | "Continue as Guest" only | always APPROVED | bypass | no row, ephemeral |
 
 ### 2.2 Two access gates — they are independent
 
-1. **Kiosk-device gate** — `middleware.ts` checks the `kiosk_access` cookie or `?access=<KIOSK_ACCESS_TOKEN>`. The cookie is an 8h HS256 JWT signed with a key derived from `KIOSK_ACCESS_TOKEN` (`lib/kioskAccess.ts`), so it cannot be forged and rotating the token revokes every kiosk cookie. Anyone outside the kiosk gets a static 403 HTML page. This is per-device, not per-user. If `KIOSK_ACCESS_TOKEN` is unset, dev mode is enabled and everyone is allowed in.
+1. **Kiosk-device gate** — `middleware.ts` accepts the existing shared token on both start URLs. Optional `KIOSK_LIBRARY_TOKENS` JSON adds a token per URL slug. The 8h HS256 cookie uses a key derived from `JWT_SECRET` and the shared token. Bare starts and unexpired v1 cookies grant unscoped access. The gate returns 403 for unauthorized visits and 503 on production or Vercel without usable tokens. Unconfigured local development stays open.
 2. **User-account gate** — JWT bearer token in `Authorization: Bearer ...`, verified by `lib/auth.ts`. PATRONs additionally require a live `ActiveSession` row whose `lastActivity` is within `SESSION_IDLE_MS` (10 minutes).
 
 Both gates must pass on every API call. Guests skip the second gate's idle check.
@@ -70,7 +70,9 @@ Both gates must pass on every API call. Guests skip the second gate's idle check
 ### 2.3 Patron session lifecycle
 
 ```
-login           → ActiveSession row created with new jti
+pending signup  → token for the waiting screen, no seat
+pending login   → same behavior, heartbeat returns 204
+approved login  → lock Library row, clean up, count and create ActiveSession in one transaction
                   (older idle rows for the library are GC'd first;
                    if at-cap → 409 LIBRARY_AT_CAPACITY)
 api/* call      → requireActiveSession touches lastActivity = now()
@@ -100,11 +102,11 @@ The five isolation axes:
 
 | Axis | Source of truth | Enforcement point |
 |------|----------------|------------------|
-| Patron membership | `User.library` | signup whitelist + every generation route reads it from the JWT |
+| Patron membership | `User.library` | signup checks the signed scope or a valid library selection + every generation route reads it from the JWT |
 | Credit pool | `Library.poolRemaining` | `/api/admin/credit-pool` (admin sends from pool) |
-| Concurrent sessions | `Library.maxConcurrentSessions` | login + signup capacity check |
+| Concurrent sessions | `Library.maxConcurrentSessions` | approved login capacity check |
 | NanoGPT billing | `NANOGPT_API_KEY_<SLUG>` env var | `getNanogptKey(library)` at call time |
-| Guest pool | `User.library` on `guest_<slug>` row | `/api/auth/guest` chooses by `kiosk_library` cookie |
+| Guest pool | `User.library` on `guest_<slug>` row | `/api/auth/guest` chooses by signed `kiosk_access` slug |
 
 `docs/adding-a-library.md` walks through the 7-step checklist for plumbing a new library through all five axes. Skip a step and the failure is silent (e.g., per-library NanoGPT usage shows up under the global key; guest credits drain from the legacy pool).
 
@@ -118,7 +120,7 @@ The five isolation axes:
 Used by:
 1. `NANOGPT_API_KEY_<SLUG>` env var lookup (`lib/nanogpt.ts:getNanogptKey`).
 2. `/l/<slug>` URL path (`app/l/[slug]/route.ts`).
-3. `kiosk_library` cookie value (lowercase form).
+3. Signed `kiosk_access` slug (lowercase form).
 4. `guest_<slug>` username (`guestUsernameForLibrary`).
 5. Admin tooling that derives env var names from a library row.
 
@@ -149,7 +151,7 @@ Notable fields and invariants:
 - **MediaSession.resultUrl** is legacy; new rows store nothing here. R2 lookups go via `objectKey + getMediaReadUrl`.
 - **Conversation.messages** is `Json` containing `[{role, content}, ...]`. Stored verbatim; chat code never replays them as a structured array on the server.
 - **ActiveSession.jti** is unique and matches the `jti` claim in the patron's JWT. Heartbeat / requireActiveSession look up by `jti`.
-- **LibraryResources** holds one library's Resources page: a notice and up to six links. `PUT /api/resources` takes the library from the admin's `User` row and refuses any other. `lib/libraryResources.ts` allows only `http` and `https` addresses, both on save and on read. `GET` needs no account: it uses the signed-in account's library, or else the `kiosk_library` cookie. The page draws QR codes in the browser, so no address leaves the kiosk.
+- **LibraryResources** holds one library's Resources page: a notice and up to six links. `PUT /api/resources` takes the library from the admin's `User` row and refuses any other. `lib/libraryResources.ts` allows only `http` and `https` addresses, both on save and on read. `GET` needs no account: it uses the signed-in account's library, or else the `kiosk_access` slug. The page draws QR codes in the browser, so no address leaves the kiosk.
 - **GuideExchange.jti** is the durable per-auth-session counter for live Learning Guide questions. It covers patrons and guests, increments through an atomic guarded `updateMany`, and is lazily pruned after 24h.
 - **SurveyResponse** holds one anonymous patron survey: the answers, the library name, the trigger (`button` or `exit`), a coarse visit-length bucket and the time cut to the hour. It has no user, session or IP column, and the id is random. Do not add finer times or visit details: together with the library name they could point to one visit at a small library. See §7.1.
 
@@ -159,7 +161,7 @@ Notable fields and invariants:
 
 1. Browser opens `https://host/l/pottsboro_tx?access=TOKEN`.
 2. `middleware.ts` matches `?access`, sets a signed `kiosk_access` JWT cookie (8h), redirects to `/l/pottsboro_tx`.
-3. `/l/[slug]/route.ts` validates the slug against the `Library` table, sets `kiosk_library=pottsboro_tx` cookie (8h), redirects to `/`.
+3. `/l/[slug]/route.ts` validates the slug against the `Library` table, clears any unsigned `kiosk_library` cookie and redirects to `/`. Unknown libraries clear access and return 404.
 4. Landing page renders `<LoginPage>`; user clicks "Continue as Guest".
 5. `POST /api/auth/guest` reads the cookie, finds `guest_pottsboro_tx`, signs an 8h JWT.
 6. `AuthProvider` stores the token in `localStorage['kiosk_token']`, navigates to `/dashboard`.
@@ -229,7 +231,7 @@ Notable fields and invariants:
 - The exit survey shows only when the visit was longer than `EXIT_SURVEY_AFTER_MS` (5 minutes) and the patron has not already sent the survey in this visit. `AuthProvider` stores the start time in `localStorage['kiosk_session_started']` and removes it at logout.
 - An untouched survey warns after 2 minutes and closes 30 seconds later. Closing always drops the answers.
 - `POST /api/survey` takes no session token, because the exit survey is sent after logout. The kiosk access gate still covers it.
-- `libraryName` is taken from the session before logout wipes it. When nobody was signed in, or the name is not in the `Library` table (the legacy `Guest`), the route uses the `kiosk_library` cookie, else null. Free text from a client is never stored as a library.
+- `libraryName` is taken from the session before logout wipes it. When nobody was signed in, or the name is not in the `Library` table (the legacy `Guest`), the route uses the signed `kiosk_access` slug, else null. Free text from a client is never stored as a library.
 
 ## 8. Configuration
 
@@ -242,7 +244,7 @@ Notable fields and invariants:
 
 ## 9. Observability and ops
 
-- Console logs are the current observability surface (server logs visible in Vercel). Look for `[guest login] no kiosk_library cookie ...` to spot kiosks that haven't been re-provisioned with a library URL.
+- Console logs are the current observability surface (server logs visible in Vercel).
 - Credit renewal logs/errors come from `/api/cron/renew-credits`; its JSON response includes `usersRenewed`, `libraryPoolsRenewed`, and `checkedAt`.
 - `npm run test` currently covers the Central-time weekly renewal window, including DST edge cases.
 - `npm run smoke-test` exercises the API surface end-to-end against a deployed environment.

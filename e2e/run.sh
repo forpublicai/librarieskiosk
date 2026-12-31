@@ -26,7 +26,9 @@ for slug in SALEM_CITY_UT TREMONTON_UT SUSSEX_COUNTY_NJ OSTERVILLE_MA SALT_LAKE_
     export "ADMIN_PASSWORD_${slug}=test-${slug}"
 done
 export NANOGPT_API_KEY=local-test NANOGPT_API_KEY_POTTSBORO_TX=local-branch NEXT_TELEMETRY_DISABLED=1
+export KIOSK_LIBRARY_TOKENS='{"pottsboro_tx":"local-branch-device"}'
 export PORT=$(port)
+export UNCONFIGURED_PORT=$(port)
 npm run db:deploy
 node e2e/seed.mjs
 npm run db:seed

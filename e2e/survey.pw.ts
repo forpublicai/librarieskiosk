@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { button, guest, login, test, unlock, visit } from './fixtures';
+import { access, button, guest, login, test, unlock, visit } from './fixtures';
 
 // The browser clock is moved instead of the threshold, so these tests prove
 // the real five minutes. The database is the disposable one from run.sh.
@@ -10,7 +10,10 @@ async function sql(query: string): Promise<Record<string, unknown>[]> {
     return rows.map(row => Object.fromEntries(columnNames.map((name, i) => [name, row[i]])));
 }
 /** Without the kiosk's own library cookie, a saved library name can only come from the session. */
-const forgetKioskLibrary = (page: Page) => page.context().clearCookies({ name: 'kiosk_library' });
+async function forgetKioskLibrary(page: Page) {
+    expect((await page.request.get('/?access=' + access)).status()).toBe(200);
+    expect((await (await page.request.get('/api/resources')).json()).library).toBeNull();
+}
 const savedSurveys = () => sql('SELECT * FROM "SurveyResponse"');
 
 test.beforeEach(async ({ page }) => {

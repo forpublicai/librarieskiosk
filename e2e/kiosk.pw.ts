@@ -1,7 +1,6 @@
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { editResources, startFromTask } from './resources';
-import { jwtVerify } from 'jose';
-import { access, button, login, test, unlock, visit } from './fixtures';
+import { access, button, login, register, test, unlock, visit } from './fixtures';
 import { formattedReply, guest, listen, print } from './replies';
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
@@ -21,10 +20,6 @@ test('gate rejects missing, wrong, forged and tampered credentials', async ({ pa
     expect((await redirect).status()).toBe(307);
     expect(new URL((await redirect).headers().location, baseURL).href).toBe(baseURL + '/l/pottsboro_tx');
     const cookie = (await context.cookies()).find(c => c.name === 'kiosk_access')!;
-    expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/' });
-    const key = new TextEncoder().encode('kiosk_access:v1:' + access);
-    const { payload } = await jwtVerify(cookie.value, key, { audience: 'kiosk_access', algorithms: ['HS256'] });
-    expect(payload.exp! - payload.iat!).toBe(8 * 3600);
     await visit(page, '/resources', 'Resources');
     const [header, body, signature] = cookie.value.split('.');
     const changed = (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1);
@@ -44,25 +39,14 @@ test('help pages', async ({ page }) => {
     await editResources(page);
 });
 
-async function register(page: Page, library: string, username: string) {
-    await visit(page, '/signup', 'Create an account');
-    await page.getByLabel('Your library').selectOption(library);
-    await page.getByLabel('Username').fill(username);
-    await page.getByLabel('Password', { exact: true }).fill('reader123');
-    await page.getByLabel('Type the password again').fill('reader123');
-    await page.getByLabel('Security question').selectOption({ index: 1 });
-    await page.getByLabel('Your answer').fill('sunshine');
-    await button(page, 'Create account').click();
-}
-
 test('signup works at the default one-session limit', async ({ page }) => {
-    await unlock(page);
+    await visit(page, '/?access=' + access, 'Sign in');
     const authPosts: string[] = [];
     page.on('request', request => {
         const path = new URL(request.url()).pathname;
         if (request.method() === 'POST' && path.startsWith('/api/auth/')) authPosts.push(path);
     });
-    await register(page, 'Salem City, UT', 'salemreader');
+    await register(page, 'Salem City, UT', 'salemreader', false);
     await expect(page.locator('h1')).toHaveText('Your account is waiting for approval');
     expect(authPosts).toEqual(['/api/auth/signup']);
     await page.reload();
@@ -74,7 +58,7 @@ test('signup works at the default one-session limit', async ({ page }) => {
 });
 
 test('change library capacity, register and reset password', async ({ page }) => {
-    await unlock(page);
+    await unlock(page, 'public_ai');
     await login(page, 'superadmin', process.env.SUPER_ADMIN_PASSWORD!);
     await expect(page).toHaveURL('/dashboard');
     await visit(page, '/admin/superadmin', 'All libraries');
@@ -295,7 +279,7 @@ test('parallel credit decisions pay once and an unfunded request stays pending',
 });
 
 test('deleting an account clears the current tab and permits a new visit', async ({ page }) => {
-    await unlock(page);
+    await unlock(page, 'sussex_county_nj');
     await register(page, 'Sussex County, NJ', 'temporaryreader');
     await expect(page.locator('h1')).toHaveText('Your account is waiting for approval');
     await visit(page, '/account', 'temporaryreader');

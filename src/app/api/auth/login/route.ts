@@ -40,23 +40,32 @@ export async function POST(request: NextRequest) {
 
         const jti = crypto.randomUUID();
 
-        if (user.role === 'PATRON') {
-            const library = await prisma.library.findUnique({
-                where: { name: user.library },
-                select: { maxConcurrentSessions: true },
-            });
-            const cap = library?.maxConcurrentSessions ?? 1;
+        if (user.role === 'PATRON' && user.status === 'APPROVED') {
+            const admitted = await prisma.$transaction(async (tx) => {
+                // Serialize seat claims for this library, leaving other libraries independent.
+                const [library] = await tx.$queryRaw<{ name: string; maxConcurrentSessions: number }[]>`
+                    SELECT "name", "maxConcurrentSessions" FROM "Library"
+                    WHERE "name" = ${user.library} FOR UPDATE
+                `;
+                if (!library) return false;
 
-            const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
-            await prisma.activeSession.deleteMany({
-                where: { library: user.library, lastActivity: { lt: cutoff } },
+                const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
+                await tx.activeSession.deleteMany({
+                    where: {
+                        library: library.name,
+                        OR: [{ lastActivity: { lt: cutoff } }, { user: { status: { not: 'APPROVED' } } }],
+                    },
+                });
+                const active = await tx.activeSession.count({ where: { library: library.name } });
+                if (active >= library.maxConcurrentSessions) return false;
+
+                await tx.activeSession.create({
+                    data: { userId: user.id, library: library.name, jti },
+                });
+                return true;
             });
 
-            const active = await prisma.activeSession.count({
-                where: { library: user.library },
-            });
-
-            if (active >= cap) {
+            if (!admitted) {
                 return NextResponse.json(
                     {
                         error: 'Library at capacity, try again later or contact library admin.',
@@ -65,10 +74,6 @@ export async function POST(request: NextRequest) {
                     { status: 409 }
                 );
             }
-
-            await prisma.activeSession.create({
-                data: { userId: user.id, library: user.library, jti },
-            });
         }
 
         await resetCreditsIfNeeded(user.id);

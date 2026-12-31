@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { libraryNameToUrlSlug } from '@/lib/library';
 import {
     KIOSK_ACCESS_COOKIE,
     KIOSK_ACCESS_MAX_AGE_SEC,
     createKioskAccessCookieValue,
     isValidKioskAccessCookie,
+    libraryTokens,
     timingSafeEqualString,
 } from '@/lib/kioskAccess';
 
 export async function middleware(request: NextRequest) {
-    const token = process.env.KIOSK_ACCESS_TOKEN;
+    const token = process.env.KIOSK_ACCESS_TOKEN || '';
     const { pathname, searchParams } = request.nextUrl;
 
     // Cron routes have their own CRON_SECRET authorization and must be
@@ -17,18 +19,33 @@ export async function middleware(request: NextRequest) {
         return NextResponse.next();
     }
 
-    // If no token is configured, allow all access (dev/preview mode)
-    if (!token) {
+    const tokens = libraryTokens();
+    if (!token && !tokens.size) {
+        if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+            return new NextResponse('Kiosk access is not configured', { status: 503 });
+        }
         return NextResponse.next();
     }
+    if (!process.env.JWT_SECRET) return new NextResponse('Kiosk access is not configured', { status: 503 });
 
-    // If the secret token is in the URL, set the cookie and redirect to clean URL
     const param = searchParams.get('access');
-    if (param !== null && timingSafeEqualString(param, token)) {
+    const segment = /^\/l\/([^/]+)\/?$/.exec(pathname)?.[1];
+    let slug: string | undefined;
+    if (segment) {
+        try {
+            slug = libraryNameToUrlSlug(decodeURIComponent(segment));
+        } catch {
+            return new NextResponse('Invalid library', { status: 400 });
+        }
+    }
+    const scopedToken = slug && tokens.get(slug);
+    if (param && ((token && timingSafeEqualString(param, token)) ||
+        (scopedToken && timingSafeEqualString(param, scopedToken)))) {
         const cleanUrl = new URL(pathname, request.url);
         const response = NextResponse.redirect(cleanUrl);
-        response.cookies.set(KIOSK_ACCESS_COOKIE, await createKioskAccessCookieValue(token), {
+        response.cookies.set(KIOSK_ACCESS_COOKIE, await createKioskAccessCookieValue(token, new Date(), slug), {
             httpOnly: true,
+            secure: process.env.NODE_ENV === 'production' || request.nextUrl.protocol === 'https:',
             sameSite: 'lax',
             maxAge: KIOSK_ACCESS_MAX_AGE_SEC,
             path: '/',

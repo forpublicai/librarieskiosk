@@ -1,3 +1,4 @@
+import 'server-only';
 import { SignJWT, jwtVerify } from 'jose';
 import { hashSync, compareSync } from 'bcryptjs';
 import { NextRequest, NextResponse } from 'next/server';
@@ -61,44 +62,39 @@ export async function requireAuth(
     }
 }
 
-/**
- * Enforces that patron sessions have a live ActiveSession row whose
- * lastActivity is within SESSION_IDLE_MS. Admins, super-admins, and guests
- * bypass session tracking entirely. On success, touches lastActivity.
- */
+// Only live, approved sessions can be extended, even for tokens issued before approval.
+export async function touchPatronSession(user: TokenPayload) {
+    if (!user.jti) return 'EXPIRED';
+    const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
+    const session = { jti: user.jti, userId: user.userId };
+    const { count } = await prisma.activeSession.updateMany({
+        where: { ...session, lastActivity: { gte: cutoff }, user: { status: 'APPROVED' } },
+        data: { lastActivity: new Date() },
+    });
+    if (count) return 'ACTIVE';
+
+    const patron = await prisma.user.findUnique({ where: { id: user.userId }, select: { status: true } });
+    if (patron?.status === 'PENDING') return 'PENDING';
+    await prisma.activeSession.deleteMany({ where: { ...session, lastActivity: { lt: cutoff } } });
+    return 'EXPIRED';
+}
+
 export async function requireActiveSession(
     request: NextRequest
 ): Promise<{ user: TokenPayload } | NextResponse> {
     const result = await requireAuth(request);
-    if (result instanceof NextResponse) return result;
-    const { user } = result;
+    if (!isAuthResult(result) || result.user.role !== 'PATRON') return result;
 
-    if (user.role !== 'PATRON') return result;
-
-    if (!user.jti) {
+    const status = await touchPatronSession(result.user);
+    if (status === 'PENDING') {
+        return NextResponse.json({ error: 'Account is pending approval' }, { status: 403 });
+    }
+    if (status === 'EXPIRED') {
         return NextResponse.json(
             { error: 'Session expired', code: 'SESSION_EXPIRED' },
             { status: 401 }
         );
     }
-
-    const session = await prisma.activeSession.findUnique({ where: { jti: user.jti } });
-    const now = new Date();
-    if (!session || now.getTime() - session.lastActivity.getTime() > SESSION_IDLE_MS) {
-        if (session) {
-            await prisma.activeSession.delete({ where: { jti: user.jti } }).catch(() => {});
-        }
-        return NextResponse.json(
-            { error: 'Session expired', code: 'SESSION_EXPIRED' },
-            { status: 401 }
-        );
-    }
-
-    await prisma.activeSession.update({
-        where: { jti: user.jti },
-        data: { lastActivity: now },
-    });
-
     return result;
 }
 

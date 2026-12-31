@@ -1,3 +1,4 @@
+import { jwtVerify } from 'jose';
 import { expect, test as base, type Page } from '@playwright/test';
 
 export const access = process.env.KIOSK_ACCESS_TOKEN!;
@@ -51,9 +52,14 @@ export async function visit(page: Page, path: string, title: string) {
 export async function unlock(page: Page, slug = 'pottsboro_tx') {
     await visit(page, '/l/' + slug + '?access=' + access, 'Sign in');
     await expect(page).toHaveURL('/');
-    expect(await page.context().cookies()).toContainEqual(expect.objectContaining({
-        name: 'kiosk_library', value: slug,
-    }));
+    const cookies = await page.context().cookies();
+    expect(cookies.some(c => c.name === 'kiosk_library')).toBe(false);
+    const cookie = cookies.find(c => c.name === 'kiosk_access')!;
+    expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax', path: '/' });
+    const key = new TextEncoder().encode(`kiosk_access:v2:${process.env.JWT_SECRET}:${access}`);
+    const { payload } = await jwtVerify(cookie.value, key, { audience: 'kiosk_access', algorithms: ['HS256'] });
+    expect(payload.slug).toBe(slug);
+    expect(payload.exp! - payload.iat!).toBe(8 * 3600);
 }
 
 export async function login(page: Page, username: string, password = 'test-admin') {
@@ -66,4 +72,21 @@ export async function guest(page: Page) {
     await unlock(page);
     await button(page, 'Continue as guest').click();
     await expect(page.locator('h1')).toHaveText('What would you like to do today?');
+}
+
+export async function register(page: Page, library: string, username: string, scoped = true) {
+    await visit(page, '/signup', 'Create an account');
+    const field = page.getByLabel('Your library');
+    if (scoped) {
+        await expect(field).toBeDisabled();
+        await expect(field).toHaveValue(library);
+    } else {
+        await field.selectOption(library);
+    }
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Password', { exact: true }).fill('reader123');
+    await page.getByLabel('Type the password again').fill('reader123');
+    await page.getByLabel('Security question').selectOption({ index: 1 });
+    await page.getByLabel('Your answer').fill('sunshine');
+    await button(page, 'Create account').click();
 }

@@ -11,10 +11,15 @@ export default defineConfig({
     testMatch: '**/*.pw.ts',
     workers: 1,
     use: { baseURL, trace: 'retain-on-failure' },
-    webServer: {
+    webServer: [{
         command: 'npm run start -- --hostname 127.0.0.1',
         env: { NODE_OPTIONS: '--import=./e2e/provider.mjs' },
         url: baseURL,
         reuseExistingServer: false,
-    },
+    }, {
+        command: 'npm run start -- --hostname 127.0.0.1',
+        env: { PORT: process.env.UNCONFIGURED_PORT!, KIOSK_ACCESS_TOKEN: '', KIOSK_LIBRARY_TOKENS: '' },
+        port: Number(process.env.UNCONFIGURED_PORT),
+        reuseExistingServer: false,
+    }],
 });
