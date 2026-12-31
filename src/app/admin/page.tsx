@@ -145,7 +145,7 @@ export default function AdminPage() {
             const res = await fetch('/api/admin/credit-pool', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ userId: sendCreditsModal.userId, amount: sendAmount }),
+                body: JSON.stringify({ userId: sendCreditsModal.userId, amount: sendAmount, expectedPool: pool?.poolRemaining }),
             });
             if (res.ok) {
                 showMessage(`${sendCreditsModal.username} got ${plural(sendAmount, 'credit')}.`);
@@ -154,6 +154,7 @@ export default function AdminPage() {
                 refreshUser();
             } else {
                 const data = await res.json();
+                if (res.status === 409) loadData();
                 setSendError(data.error || 'The credits were not sent. Please try again.');
             }
         } catch { setSendError('The credits were not sent. Please try again.'); }
@@ -176,6 +177,7 @@ export default function AdminPage() {
                 refreshUser();
             } else {
                 const data = await res.json();
+                if (res.status === 409) loadData();
                 showMessage(data.error || 'The request did not change. Please try again.', true);
             }
         } catch { showMessage('The request did not change. Please try again.', true); }
@@ -268,7 +270,7 @@ export default function AdminPage() {
                                             <tr key={u.id}>
                                                 <th scope="row" className="lk-table__name">
                                                     {u.username}
-                                                    {u.role === 'ADMIN' && <span className="lk-table__sub">{ROLE_NAMES.ADMIN}</span>}
+                                                    {(u.role === 'ADMIN' || u.role === 'SUPER_ADMIN') && <span className="lk-table__sub">{ROLE_NAMES[u.role]}</span>}
                                                 </th>
                                                 <td><StatusLabel status={u.status} /></td>
                                                 <td className="lk-table__num" title={formatCreditRenewalTitle(u.creditsRenewAt)}>{u.credits}</td>
@@ -278,7 +280,7 @@ export default function AdminPage() {
                                                 ))}
                                                 <td>{new Date(u.createdAt).toLocaleDateString()}</td>
                                                 <td>
-                                                    {u.role !== 'ADMIN' && (
+                                                    {u.role !== 'ADMIN' && u.role !== 'SUPER_ADMIN' && (
                                                         <div className="lk-row-actions">
                                                             {u.status !== 'APPROVED' && (
                                                                 <Button

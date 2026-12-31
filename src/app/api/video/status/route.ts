@@ -46,6 +46,16 @@ export async function GET(request: NextRequest) {
             });
         }
 
+        if (heldRow && !isGuest && !isR2Enabled() && isCompleted) {
+            await prisma.mediaSession.updateMany({
+                where: { id: heldRow.id, storageStatus: 'PENDING' },
+                data: {
+                    storageProvider: 'NANOGPT', storageStatus: 'PROVIDER',
+                    sourceProviderUrl: status.videoUrl, resultUrl: status.videoUrl,
+                },
+            });
+        }
+
         if (heldRow) {
             if (normalized === 'COMPLETED') {
                 await settleCreditHold(heldRow.id, 'burn');
@@ -58,6 +68,7 @@ export async function GET(request: NextRequest) {
         if (!finalized || !finalized.mediaSessionId) {
             return NextResponse.json({
                 ...status,
+                ...(!isGuest && isCompleted && heldRow ? { mediaSessionId: heldRow.id } : {}),
                 ...(isGuest ? { ephemeral: true } : {}),
             });
         }

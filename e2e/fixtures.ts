@@ -7,6 +7,11 @@ export const test = base.extend<{ expected: Set<string> }>({
     expected: [async ({ page, baseURL }, use) => {
         const errors: string[] = [];
         const expected = new Set<string>();
+        await page.addInitScript(() => {
+            document.addEventListener('securitypolicyviolation', event => {
+                console.error('CSP violation', event.violatedDirective);
+            });
+        });
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => {
             if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
@@ -15,7 +20,19 @@ export const test = base.extend<{ expected: Set<string> }>({
         });
         page.on('response', response => {
             const url = new URL(response.url());
-            if (url.origin !== baseURL || response.status() < 400) return;
+            if (url.origin !== baseURL) return;
+            if (response.status() === 200 && response.request().resourceType() === 'document') {
+                const headers = response.headers();
+                if (headers['content-security-policy'] !== "frame-ancestors 'none'" ||
+                    headers['x-content-type-options'] !== 'nosniff' ||
+                    headers['referrer-policy'] !== 'strict-origin-when-cross-origin') {
+                    errors.push('Missing security headers on ' + url.pathname);
+                }
+            }
+            if (url.pathname.startsWith('/api/') && response.ok() && !response.headers()['cache-control']?.includes('no-store')) {
+                errors.push('Missing no-store on ' + url.pathname);
+            }
+            if (response.status() < 400) return;
             const failure = response.status() + ' ' + url.pathname;
             if (!expected.delete(failure)) errors.push(failure);
         });

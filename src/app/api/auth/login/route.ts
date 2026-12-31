@@ -1,6 +1,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { DUMMY_BCRYPT_HASH } from '@/lib/security';
+import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { prisma } from '@/lib/db';
 import { comparePassword, signToken, SESSION_IDLE_MS } from '@/lib/auth';
 import { renewalIso, resetCreditsIfNeeded, resetLibraryPoolIfNeeded } from '@/lib/credits';
@@ -9,7 +11,7 @@ export async function POST(request: NextRequest) {
     try {
         const { username, password } = await request.json();
 
-        if (!username || !password) {
+        if (!username || typeof password !== 'string' || !password) {
             return NextResponse.json(
                 { error: 'Username and password are required' },
                 { status: 400 }
@@ -20,7 +22,8 @@ export async function POST(request: NextRequest) {
             where: { username: String(username).trim().toLowerCase() },
         });
 
-        if (!user || !comparePassword(password, user.passwordHash)) {
+        const matches = comparePassword(password, user?.passwordHash ?? DUMMY_BCRYPT_HASH);
+        if (!user || !matches) {
             return NextResponse.json(
                 { error: 'Invalid username or password' },
                 { status: 401 }
@@ -105,7 +108,7 @@ export async function POST(request: NextRequest) {
             }
         }
 
-        return NextResponse.json({
+        const response = NextResponse.json({
             token,
             user: {
                 id: loggedInUser.id,
@@ -117,6 +120,7 @@ export async function POST(request: NextRequest) {
                 creditsRenewAt,
             },
         });
+        return await withSurveyLibrary(response, loggedInUser.library);
     } catch (error) {
         console.error('Login error:', error);
         return NextResponse.json(

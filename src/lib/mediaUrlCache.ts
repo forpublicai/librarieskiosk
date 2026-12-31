@@ -3,23 +3,8 @@ import 'server-only';
 import { getR2Env } from './env';
 import { generateSignedGetUrl } from './storage';
 
-/**
- * Read-URL resolution for R2 objects.
- *
- * Strategy, in order:
- *   1. If R2_PUBLIC_BASE_URL is set, return a cacheable public URL. Since
- *      objects are written with a 1-year immutable Cache-Control header and
- *      each object key contains a UUID, public URLs are safe and cacheable at
- *      the CDN edge + browser — no expiry, no refresh round-trips.
- *   2. Otherwise fall through to presigned URLs. We memoize them in-process
- *      so repeat reads (list endpoints, refresh calls within the TTL window)
- *      don't re-sign every time. Each entry expires 5 minutes before the
- *      actual signature does, so clients never see a URL that's about to die.
- *
- * The memo is a plain Map keyed by objectKey. In a multi-instance deploy
- * this is per-pod, which is fine — correctness doesn't depend on sharing.
- */
-
+// Patron media always uses expiring signatures, including on installations
+// with a public bucket base URL. Refresh five minutes before expiry.
 interface CacheEntry {
     url: string;
     expiresAtMs: number;
@@ -30,24 +15,14 @@ const REFRESH_MARGIN_MS = 5 * 60 * 1000; // refresh 5 min before expiry
 
 export interface MediaReadUrl {
     url: string;
-    /** ISO timestamp when this URL stops being usable. null for public URLs. */
-    expiresAt: string | null;
-    /** True if served via public base URL (browser/CDN-cacheable). */
-    public: boolean;
+    /** ISO timestamp when this URL stops being usable. */
+    expiresAt: string;
+    /** Kept for existing clients. */
+    public: false;
 }
 
 export async function getMediaReadUrl(objectKey: string): Promise<MediaReadUrl> {
     const env = getR2Env();
-
-    if (env.publicBaseUrl) {
-        const base = env.publicBaseUrl.replace(/\/+$/, '');
-        const encoded = objectKey.split('/').map(encodeURIComponent).join('/');
-        return {
-            url: `${base}/${encoded}`,
-            expiresAt: null,
-            public: true,
-        };
-    }
 
     const now = Date.now();
     const cached = memo.get(objectKey);

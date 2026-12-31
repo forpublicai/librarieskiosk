@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { prisma } from '@/lib/db';
 import { signToken } from '@/lib/auth';
 import { renewalIso, resetCreditsIfNeeded } from '@/lib/credits';
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
             library: loggedInGuest.library,
         });
 
-        return NextResponse.json({
+        const response = NextResponse.json({
             token,
             user: {
                 id: loggedInGuest.id,
@@ -116,6 +117,7 @@ export async function POST(request: NextRequest) {
                 creditsRenewAt: renewalIso(loggedInGuest.creditsResetAt),
             },
         });
+        return await withSurveyLibrary(response, loggedInGuest.library);
     } catch (error) {
         console.error('Guest login error:', error);
         return NextResponse.json(

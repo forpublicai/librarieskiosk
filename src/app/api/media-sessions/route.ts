@@ -11,12 +11,15 @@ export async function GET(request: NextRequest) {
     const authResult = await requireAuth(request);
     if (!isAuthResult(authResult)) return authResult;
 
+    if (authResult.user.role === 'GUEST') return NextResponse.json({ sessions: [] });
+
     const mode = request.nextUrl.searchParams.get('mode');
 
     const rows = await prisma.mediaSession.findMany({
         where: {
             userId: authResult.user.userId,
             ...(mode ? { mode } : {}),
+            NOT: { storageProvider: 'NANOGPT', sourceProviderUrl: null },
         },
         select: {
             id: true,
@@ -93,10 +96,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ sessions });
 }
 
-// POST /api/media-sessions — save a generation result.
-// Legacy compatibility endpoint. When USE_R2_PERSISTENCE is enabled, generation
-// routes create the row server-side, so this endpoint becomes a no-op that
-// returns the most recent row for the given mode. Kept for one release cycle.
+// Older clients still POST after generation. Acknowledge an existing result,
+// but never create an authenticated download source from a browser URL.
 export async function POST(request: NextRequest) {
     const authResult = await requireAuth(request);
     if (!isAuthResult(authResult)) return authResult;
@@ -111,27 +112,24 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Prompt is required' }, { status: 400 });
         }
 
-        if (isR2Enabled()) {
-            // Server-side persistence already handled this generation. Return the
-            // most recent matching row so old clients still get a 2xx they can
-            // ignore. Do not create a duplicate row.
-            const existing = await prisma.mediaSession.findFirst({
-                where: { userId: authResult.user.userId, mode },
-                orderBy: { createdAt: 'desc' },
-            });
-            return NextResponse.json({ session: existing, deprecated: true }, { status: 200 });
+        if (authResult.user.role === 'GUEST') {
+            return NextResponse.json({ session: null, ephemeral: true });
         }
-
-        const session = await prisma.mediaSession.create({
-            data: {
-                userId: authResult.user.userId,
-                mode,
-                prompt: prompt.slice(0, 2000),
-                resultUrl: resultUrl || null,
+        const r2 = isR2Enabled();
+        if (!r2 && typeof resultUrl !== 'string') {
+            return NextResponse.json({ error: 'A generation result is required' }, { status: 400 });
+        }
+        const existing = await prisma.mediaSession.findFirst({
+            where: {
+                userId: authResult.user.userId, mode,
+                ...(!r2 ? { storageProvider: 'NANOGPT', sourceProviderUrl: resultUrl } : {}),
             },
+            orderBy: { createdAt: 'desc' },
         });
-
-        return NextResponse.json({ session }, { status: 201 });
+        if (!r2 && !existing) {
+            return NextResponse.json({ error: 'Unknown generation result' }, { status: 400 });
+        }
+        return NextResponse.json({ session: existing, deprecated: true });
     } catch (error) {
         console.error('Create media session error:', error);
         return NextResponse.json({ error: 'Failed to save session' }, { status: 500 });

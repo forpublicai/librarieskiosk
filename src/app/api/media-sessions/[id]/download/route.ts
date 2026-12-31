@@ -58,6 +58,8 @@ export async function GET(
             resultUrl: true,
             sourceProviderUrl: true,
             storageStatus: true,
+            storageProvider: true,
+            providerRunId: true,
         },
     });
 
@@ -84,7 +86,7 @@ export async function GET(
     // Proxy fallback — kiosk pays bandwidth, but only for sessions where the
     // R2 upload didn't land. resultUrl is the legacy field; sourceProviderUrl
     // is the dedicated fallback written by finalizeVideoUpload on failure.
-    const fallbackUrl = session.resultUrl ?? session.sourceProviderUrl;
+    const fallbackUrl = session.sourceProviderUrl ?? session.resultUrl;
     if (!fallbackUrl) {
         return NextResponse.json({ error: 'Media not available' }, { status: 404 });
     }
@@ -92,7 +94,10 @@ export async function GET(
     try {
         // NanoGPT's content-proxy URLs (e.g. grok-imagine-video) require the
         // x-api-key; forward it only when the fallback host is NanoGPT's own.
-        const authHeader = isNanogptHost(fallbackUrl)
+        // A run ID also identifies older server-created video rows. Legacy
+        // client saves and their backfills must never authorize a keyed fetch.
+        const trusted = session.storageProvider === 'NANOGPT' || (mode === 'video' && !!session.providerRunId);
+        const authHeader = trusted && session.sourceProviderUrl && isNanogptHost(fallbackUrl)
             ? { name: 'x-api-key', value: getNanogptKey(authResult.user.library) }
             : undefined;
         const { buffer, contentType } = await fetchBytesFromUrl(fallbackUrl, mimeGlobForMode(mode), {

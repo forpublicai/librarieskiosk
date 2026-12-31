@@ -2,7 +2,8 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { KIOSK_LIBRARY_COOKIE, libraryNameToUrlSlug } from '@/lib/library';
+import { surveyLibrary } from '@/lib/surveyLibrary';
+import { limitSubmission } from '@/lib/submissionLimit';
 import { parseSurvey } from '@/lib/survey';
 
 /**
@@ -26,16 +27,17 @@ export async function POST(request: NextRequest) {
     const result = parseSurvey(body);
     if ('error' in result) return NextResponse.json(result, { status: 400 });
 
+    const limited = limitSubmission(request, 'survey');
+    if (limited) return limited;
+
     // Keep only the hour. An exact time could be matched to a login or usage row.
     const submittedAt = new Date();
     submittedAt.setUTCMinutes(0, 0, 0);
 
     try {
         const { libraryName, ...answers } = result.survey;
-        const kioskSlug = request.cookies.get(KIOSK_LIBRARY_COOKIE)?.value;
-        const libraries = await prisma.library.findMany({ select: { name: true } });
-        const library = libraries.find(({ name }) => name === libraryName)
-            ?? libraries.find(({ name }) => libraryNameToUrlSlug(name) === kioskSlug);
+        const name = await surveyLibrary(request, libraryName);
+        const library = name ? await prisma.library.findUnique({ where: { name }, select: { name: true } }) : null;
         await prisma.surveyResponse.create({
             data: { ...answers, libraryName: library?.name ?? null, submittedAt },
         });

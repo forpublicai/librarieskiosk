@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, isAuthResult } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { renewalIso, resetLibraryPoolIfNeeded } from '@/lib/credits';
+import { renewalIso, resetLibraryPoolIfNeeded, PoolTransferError, transferPoolCredits } from '@/lib/credits';
 
 // GET /api/admin/credit-pool — get library pool info
 export async function GET(request: NextRequest) {
@@ -37,9 +37,10 @@ export async function POST(request: NextRequest) {
     if (!isAuthResult(authResult)) return authResult;
 
     try {
-        const { userId, amount } = await request.json();
+        const { userId, amount, expectedPool } = await request.json();
 
-        if (!userId || !amount || typeof amount !== 'number' || amount <= 0) {
+        if (typeof userId !== 'string' || !Number.isSafeInteger(amount) || amount <= 0 || amount > 2147483647 ||
+            (expectedPool !== undefined && !Number.isSafeInteger(expectedPool))) {
             return NextResponse.json(
                 { error: 'userId and positive amount are required' },
                 { status: 400 }
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
         // Verify target user belongs to admin's library
         const targetUser = await prisma.user.findUnique({
             where: { id: userId },
-            select: { library: true, credits: true },
+            select: { library: true },
         });
 
         if (!targetUser) {
@@ -69,34 +70,14 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Cannot send credits to users from another library' }, { status: 403 });
         }
 
-        // Check pool (reset if a week has passed)
-        const library = await resetLibraryPoolIfNeeded(admin.library);
-
-        if (!library || library.poolRemaining < amount) {
-            return NextResponse.json(
-                { error: `Insufficient pool credits. Available: ${library?.poolRemaining || 0}` },
-                { status: 400 }
-            );
-        }
-
-        // Deduct from pool and add to user
-        await prisma.library.update({
-            where: { name: admin.library },
-            data: { poolRemaining: { decrement: amount } },
-        });
-
-        const updatedUser = await prisma.user.update({
-            where: { id: userId },
-            data: { credits: { increment: amount } },
-            select: { id: true, username: true, credits: true },
-        });
-
-        return NextResponse.json({
-            user: updatedUser,
-            poolRemaining: library.poolRemaining - amount,
-            poolRenewAt: renewalIso(library.poolResetAt),
-        });
+        const transfer = await prisma.$transaction((tx) =>
+            transferPoolCredits(tx, admin.library, userId, amount, expectedPool)
+        );
+        return NextResponse.json(transfer);
     } catch (error) {
+        if (error instanceof PoolTransferError) {
+            return NextResponse.json({ error: error.message }, { status: error.status });
+        }
         console.error('Send credits error:', error);
         return NextResponse.json({ error: 'Failed to send credits' }, { status: 500 });
     }

@@ -35,6 +35,10 @@ test('gate rejects missing, wrong, forged and tampered credentials', async ({ pa
 
 test('help pages', async ({ page }) => {
     await unlock(page);
+    expect(await page.evaluate(async () => {
+        await document.fonts.ready;
+        return [...document.fonts].some(font => /lato/i.test(font.family) && font.status === 'loaded');
+    })).toBe(true);
     await visit(page, '/getting-started', 'Welcome to the Public AI kiosk');
     await visit(page, '/faqs', 'Questions and answers');
     await editResources(page);
@@ -174,6 +178,13 @@ test('All libraries', async ({ page }) => {
     await login(page, 'superadmin');
     await expect(page).toHaveURL('/dashboard');
     await visit(page, '/admin/superadmin', 'All libraries');
+    const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
+    const headers = { Authorization: 'Bearer ' + token };
+    const { user } = await (await page.request.get('/api/auth/me', { headers })).json();
+    expect(user.role).toBe('SUPER_ADMIN');
+    expect((await page.request.patch('/api/admin/accounts', {
+        headers, data: { userId: user.id, status: 'PENDING' },
+    })).status()).toBe(403);
     await expect(page.getByText('Pottsboro, TX', { exact: false }).first()).toBeVisible();
 });
 
@@ -232,3 +243,59 @@ for (const [mode, title, prompt, placeholder, tag] of [
         }
     });
 }
+
+test('parallel credit decisions pay once and an unfunded request stays pending', async ({ page }) => {
+    await unlock(page, 'tremonton_ut');
+    const api = page.request;
+    const guest = await (await api.post('/api/auth/guest')).json();
+    const patronHeaders = { Authorization: 'Bearer ' + guest.token };
+    const admin = await (await api.post('/api/auth/login', {
+        data: { username: 'admin_tremonton', password: 'test-admin' },
+    })).json();
+    const headers = { Authorization: 'Bearer ' + admin.token };
+    const requestCredits = async () => {
+        const response = await api.post('/api/credit-requests', { headers: patronHeaders, data: { amount: 25 } });
+        expect(response.status()).toBe(201);
+        return (await response.json()).request.id;
+    };
+    const decide = (requestId: string) => api.patch('/api/admin/credit-requests', {
+        headers, data: { requestId, action: 'APPROVED' },
+    });
+    const grant = (amount: number, expectedPool?: number) => api.post('/api/admin/credit-pool', {
+        headers, data: { userId: guest.user.id, amount, expectedPool },
+    });
+    const id = await requestCredits();
+    const approvals = await Promise.all([decide(id), decide(id)]);
+    expect(approvals.map(r => r.status()).sort()).toEqual([200, 409]);
+    const clicks = await Promise.all([grant(5, 1725), grant(5, 1725)]);
+    expect(clicks.map(r => r.status()).sort()).toEqual([200, 409]);
+    const grants = await Promise.all([grant(1710), grant(1710)]);
+    expect(grants.map(r => r.status()).sort()).toEqual([200, 400]);
+    const pending = await requestCredits();
+    expect((await decide(pending)).status()).toBe(400);
+    const requests = await (await api.get('/api/admin/credit-requests', { headers })).json();
+    expect(requests.requests).toMatchObject([{ id: pending, status: 'PENDING' }]);
+    const pool = await (await api.get('/api/admin/credit-pool', { headers })).json();
+    expect(pool.library.poolRemaining).toBe(10);
+    const profile = await (await api.get('/api/auth/me', { headers: patronHeaders })).json();
+    expect(profile.user.credits).toBe(1840);
+});
+
+test('deleting an account clears the current tab and permits a new visit', async ({ page }) => {
+    await unlock(page);
+    await register(page, 'Sussex County, NJ', 'temporaryreader');
+    await expect(page.locator('h1')).toHaveText('Your account is waiting for approval');
+    await visit(page, '/account', 'temporaryreader');
+    await page.getByRole('tab', { name: 'Delete account' }).click();
+    await page.getByLabel('Current password').fill('reader123');
+    await page.getByLabel('Your security answer').fill('sunshine');
+    await page.getByLabel('Type “delete my account” to confirm').fill('delete my account');
+    await page.evaluate(() => sessionStorage.setItem('mediaUrlCache:v1:old', 'cached'));
+    await button(page, 'Delete my account').click();
+    await expect(page).toHaveURL('/');
+    await expect(page.locator('h1')).toHaveText('Sign in');
+    expect(await page.evaluate(() => localStorage.getItem('kiosk_token'))).toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem('mediaUrlCache:v1:old'))).toBeNull();
+    await button(page, 'Continue as guest').click();
+    await expect(page.locator('h1')).toHaveText('What would you like to do today?');
+});
