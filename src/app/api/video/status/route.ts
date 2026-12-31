@@ -8,6 +8,8 @@ import { finalizeVideoUpload } from '@/lib/mediaPersistence';
 import { settleCreditHold } from '@/lib/credits';
 import { prisma } from '@/lib/db';
 
+const paidStatuses = ['PAID', 'UPLOADING', 'UPLOADED'];
+
 export async function GET(request: NextRequest) {
     const authResult = await requireActiveSession(request);
     if (!isAuthResult(authResult)) return authResult;
@@ -20,63 +22,58 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'runId is required' }, { status: 400 });
     }
 
-    const isGuest = authResult.user.role === 'GUEST';
+    const { userId, library, role, jti } = authResult.user;
+    const isGuest = role === 'GUEST';
+    const notFound = () => NextResponse.json({ error: 'Video not found' }, { status: 404 });
 
     try {
-        const status = await pollVideoStatus(runId, getNanogptKey(authResult.user.library));
+        const row = await prisma.mediaSession.findFirst({
+            where: {
+                providerRunId: runId, userId, mode: 'video',
+                ...(isGuest ? { id: { startsWith: `guest-${jti}-` } } : {}),
+            },
+            select: { id: true, storageStatus: true, heldCredits: true },
+        });
+        // Legacy PENDING rows with a cleared hold may already have been refunded.
+        if (!row) return notFound();
+        const pending = row.storageStatus === 'PENDING' && row.heldCredits !== null;
+        if (!pending && !paidStatuses.includes(row.storageStatus)) return notFound();
 
-        const normalized = String(status.status || '').toUpperCase();
-        const isCompleted = normalized === 'COMPLETED' && !!status.videoUrl;
-        const isFailed = normalized === 'FAILED' || normalized === 'CANCELED';
-
-        const heldRow = (normalized === 'COMPLETED' || isFailed)
-            ? await prisma.mediaSession.findFirst({
-                where: { providerRunId: runId, userId: authResult.user.userId },
-                select: { id: true },
-            })
-            : null;
-
-        let finalized = null as Awaited<ReturnType<typeof finalizeVideoUpload>> | null;
-        if (!isGuest && isR2Enabled() && isCompleted) {
-            finalized = await finalizeVideoUpload({
-                userId: authResult.user.userId,
-                runId,
-                providerVideoUrl: status.videoUrl!,
-                apiKey: getNanogptKey(authResult.user.library),
-            });
-        }
-
-        if (heldRow && !isGuest && !isR2Enabled() && isCompleted) {
-            await prisma.mediaSession.updateMany({
-                where: { id: heldRow.id, storageStatus: 'PENDING' },
-                data: {
-                    storageProvider: 'NANOGPT', storageStatus: 'PROVIDER',
-                    sourceProviderUrl: status.videoUrl, resultUrl: status.videoUrl,
-                },
-            });
-        }
-
-        if (heldRow) {
-            if (normalized === 'COMPLETED') {
-                await settleCreditHold(heldRow.id, 'burn');
-            } else if (isFailed) {
-                await settleCreditHold(heldRow.id, 'refund');
+        const apiKey = getNanogptKey(library);
+        const status = await pollVideoStatus(runId, apiKey);
+        const normalized = status.status.toUpperCase();
+        if (normalized !== 'COMPLETED' || !status.videoUrl) {
+            if (normalized === 'FAILED' || normalized === 'CANCELED') {
+                await settleCreditHold(row.id, 'refund');
             }
+            return NextResponse.json({ ...status, videoUrl: undefined, ...(isGuest ? { ephemeral: true } : {}) });
         }
 
-        // GUEST or R2 disabled or non-terminal: return raw status.
-        if (!finalized || !finalized.mediaSessionId) {
-            return NextResponse.json({
-                ...status,
-                ...(!isGuest && isCompleted && heldRow ? { mediaSessionId: heldRow.id } : {}),
-                ...(isGuest ? { ephemeral: true } : {}),
+        // Settle before publishing any URL or starting an upload. A concurrent
+        // sweep may have refunded the hold while the provider was responding.
+        if (row.heldCredits !== null && !await settleCreditHold(row.id, 'burn')) {
+            const paid = await prisma.mediaSession.findUnique({
+                where: { id: row.id, storageStatus: { in: paidStatuses } },
+                select: { id: true },
             });
+            if (!paid) return notFound();
         }
 
+        if (isGuest) {
+            return NextResponse.json({ ...status, ephemeral: true });
+        }
+        if (!isR2Enabled()) {
+            await prisma.mediaSession.updateMany({
+                where: { id: row.id, storageStatus: 'PAID' },
+                data: { sourceProviderUrl: status.videoUrl, resultUrl: status.videoUrl },
+            });
+            return NextResponse.json({ ...status, mediaSessionId: row.id });
+        }
+
+        const finalized = await finalizeVideoUpload({ userId, mediaSessionId: row.id, providerVideoUrl: status.videoUrl, apiKey });
+        if (!finalized.mediaSessionId) return notFound();
         return NextResponse.json({
             ...status,
-            // Prefer the signed R2 URL; fall back to the provider URL if
-            // upload failed so the user still sees their video once.
             videoUrl: finalized.signedUrl ?? status.videoUrl,
             mediaSessionId: finalized.mediaSessionId,
             mimeType: finalized.mimeType,

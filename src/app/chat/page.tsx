@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuth } from '@/components/AuthProvider';
+import { isCurrentSession, useAuth } from '@/components/AuthProvider';
 import Header from '@/components/Header';
 import GuidePanel from '@/components/GuidePanel';
 import AssistantReply from '@/components/AssistantReply';
@@ -46,7 +46,6 @@ export default function ChatPage() {
     const [conversations, setConversations] = useState<ConversationSummary[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
-    const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const [guideOpen, setGuideOpen] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // Error replies this page made in this visit, so only they show as a failure notice.
@@ -65,10 +64,6 @@ export default function ChatPage() {
     }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
 
     useEffect(() => {
-        if (token && !isGuest) loadConversations();
-    }, [token, isGuest]);
-
-    useEffect(() => {
         if (!user || hydratedRef.current) return;
         hydratedRef.current = true;
         if (user.role === 'GUEST') {
@@ -85,7 +80,7 @@ export default function ChatPage() {
         saveGuestState<GuestChatState>(GUEST_KEY, { messages, activeConvId });
     }, [isGuest, messages, activeConvId]);
 
-    const loadConversations = async () => {
+    const loadConversations = useCallback(async () => {
         try {
             const res = await fetch('/api/conversations?mode=chat', {
                 headers: { Authorization: `Bearer ${token}` },
@@ -95,7 +90,11 @@ export default function ChatPage() {
                 setConversations(data.conversations);
             }
         } catch { /* ignore */ }
-    };
+    }, [token]);
+
+    useEffect(() => {
+        if (token && !isGuest) loadConversations();
+    }, [token, isGuest, loadConversations]);
 
     const loadConversation = async (id: string) => {
         try {
@@ -110,8 +109,8 @@ export default function ChatPage() {
         } catch { /* ignore */ }
     };
 
-    const saveConversation = useCallback(async (msgs: Message[], convId: string | null) => {
-        if (msgs.length === 0) return;
+    const saveConversation = async (msgs: Message[], convId: string | null) => {
+        if (!isCurrentSession(token) || msgs.length === 0) return;
         if (isGuest) return; // Guests persist via sessionStorage, not the DB.
         const title = msgs[0]?.content.slice(0, 60) || 'New Chat';
         try {
@@ -130,16 +129,11 @@ export default function ChatPage() {
                 if (res.ok) {
                     const data = await res.json();
                     setActiveConvId(data.conversation.id);
-                    loadConversations();
+                    if (isCurrentSession(token)) await loadConversations();
                 }
             }
         } catch { /* ignore */ }
-    }, [token, isGuest]);
-
-    const scheduleSave = useCallback((msgs: Message[], convId: string | null) => {
-        if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-        saveTimeoutRef.current = setTimeout(() => saveConversation(msgs, convId), 500);
-    }, [saveConversation]);
+    };
 
     const changeInput = (value: string) => {
         setInput(value);
@@ -278,7 +272,7 @@ export default function ChatPage() {
                 : 'The assistant didn’t return a response. Please try sending your message again.';
             const finalMessages = [...newMessages, { role: 'assistant' as const, content: finalContent }];
             setMessages(finalMessages);
-            scheduleSave(finalMessages, activeConvId);
+            await saveConversation(finalMessages, activeConvId);
             outcome = assistantContent.trim() ? 'Answer ready' : finalContent;
             await refreshUser();
         } catch (err) {
@@ -288,7 +282,7 @@ export default function ChatPage() {
                     ? [...newMessages, { role: 'assistant' as const, content: assistantContent }]
                     : newMessages;
                 setMessages(stoppedMessages);
-                scheduleSave(stoppedMessages, activeConvId);
+                await saveConversation(stoppedMessages, activeConvId);
                 outcome = 'Answer stopped';
                 await refreshUser();
             } else {

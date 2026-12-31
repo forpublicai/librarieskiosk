@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { prisma } from '@/lib/db';
-import { signToken } from '@/lib/auth';
+import { NO_SEAT, signToken } from '@/lib/auth';
 import { renewalIso, resetCreditsIfNeeded } from '@/lib/credits';
 import { guestUsernameForLibrary } from '@/lib/library';
 import { kioskSlug } from '@/lib/kioskAccess';
@@ -30,11 +30,17 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        if (guest.role !== 'GUEST' || guest.status !== 'APPROVED') {
+            return NextResponse.json({ error: 'Guest account unavailable' }, { status: 403 });
+        }
+
+        const jti = crypto.randomUUID();
         await resetCreditsIfNeeded(guest.id);
 
         const loggedInGuest = await prisma.user.update({
             where: { id: guest.id },
             data: {
+                sessions: { create: { jti, library: NO_SEAT } },
                 loginCount: { increment: 1 },
                 lastLoginAt: new Date(),
             },
@@ -55,6 +61,7 @@ export async function POST(request: NextRequest) {
             username: loggedInGuest.username,
             role: loggedInGuest.role,
             library: loggedInGuest.library,
+            jti,
         });
 
         const response = NextResponse.json({

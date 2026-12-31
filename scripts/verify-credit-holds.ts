@@ -10,11 +10,13 @@
  *   3. idempotency — second settle is a no-op
  *   4. sweeper — backdated row gets refunded by sweepStaleCreditHolds
  *   5. refundCredits standalone
+ *   6. guest logout removes only settled holds from the ending visit
  *
  * Cleans up every row it created in a finally-block, even on assertion
  * failure. Safe to re-run.
  */
 
+import { NextRequest } from 'next/server';
 import { prisma } from '../src/lib/db';
 import {
     settleCreditHold,
@@ -60,7 +62,8 @@ async function createHeldSession(amount: number, createdAt?: Date): Promise<stri
             userId: userId!,
             mode: 'video',
             prompt: 'verify-credithold',
-            providerRunId: `verify_run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            // No remote job exists. Exercise the unknown-status cutoff locally.
+            providerRunId: null,
             storageProvider: 'R2',
             storageStatus: 'PENDING',
             heldCredits: amount,
@@ -156,13 +159,17 @@ async function scenarioSweeper() {
     await resetBalance();
     const balBefore = await getBalance();
 
-    const oldId = await createHeldSession(10, new Date(Date.now() - 2 * 60 * 60 * 1000));
+    const oldId = await createHeldSession(10, new Date(Date.now() - 5 * 60 * 60 * 1000));
+    const pendingId = await createHeldSession(10, new Date(Date.now() - 2 * 60 * 60 * 1000));
     const freshId = await createHeldSession(7);
 
     const refunded = await sweepStaleCreditHolds(30);
     // sweepStaleCreditHolds counts ALL stale rows in the DB matching the cutoff,
     // not just ours. Assert ours specifically.
     assertEq('stale row heldCredits cleared', null, await getHeld(oldId));
+    assertEq('unconfirmed job remains held before the cutoff', 10, await getHeld(pendingId));
+    assertEq('refunded video cannot be delivered', 'FAILED',
+        (await prisma.mediaSession.findUniqueOrThrow({ where: { id: oldId } })).storageStatus);
     assertEq('fresh row heldCredits untouched', 7, await getHeld(freshId));
     // Balance must reflect our row only — other stale rows in the DB would
     // refund to their own users.
@@ -182,6 +189,47 @@ async function scenarioRefundCredits() {
     assertEq('refundCredits ignores zero', balBefore + 13, await getBalance());
 }
 
+async function scenarioGuestLogout() {
+    console.log('\nScenario 6: guest logout after idle expiry');
+    // The request and handler run in this process with the same temporary key.
+    process.env.JWT_SECRET = crypto.randomUUID();
+    const { signToken } = await import('@/lib/auth');
+    const { POST: logout } = await import('@/app/api/auth/logout/route');
+    const { POST: cleanup } = await import('@/app/api/auth/cleanup/route');
+    const jti = crypto.randomUUID();
+    const guest = await prisma.user.update({
+        where: { id: userId! },
+        data: {
+            role: 'GUEST',
+            sessions: { create: { jti, library: 'Verify', lastActivity: new Date(Date.now() - 15 * 60_000) } },
+        },
+    });
+    const token = await signToken({ userId: guest.id, username: guest.username, role: 'GUEST', library: 'Verify', jti });
+    const settled = `guest-${jti}-done`;
+    const pending = `guest-${jti}-pending`;
+    const other = `guest-${crypto.randomUUID()}-done`;
+    const video = { userId: guest.id, mode: 'video', prompt: '' };
+    await prisma.mediaSession.createMany({ data: [
+        { ...video, id: settled, storageStatus: 'PAID' },
+        { ...video, id: pending, heldCredits: HOLD },
+        { ...video, id: other, storageStatus: 'PAID' },
+    ] });
+    createdMediaSessionIds.push(settled, pending, other);
+
+    const response = await logout(new NextRequest('https://kiosk.test/api/auth/logout', {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` },
+    }));
+    assertEq('guest logout succeeds', 200, response.status);
+    assertEq('visit revoked', 0, await prisma.activeSession.count({ where: { jti } }));
+    assertEq('settled row removed by logout alone', 0, await prisma.mediaSession.count({ where: { id: settled } }));
+    const late = await cleanup(new NextRequest('https://kiosk.test/api/auth/cleanup', {
+        method: 'POST', body: JSON.stringify({ token }),
+    }));
+    assertEq('late cleanup succeeds', 200, late.status);
+    assertEq('pending hold survives', HOLD, await getHeld(pending));
+    assertEq('other visit survives', 1, await prisma.mediaSession.count({ where: { id: other } }));
+}
+
 async function main() {
     await setup();
     try {
@@ -190,6 +238,7 @@ async function main() {
         await scenarioIdempotent();
         await scenarioSweeper();
         await scenarioRefundCredits();
+        await scenarioGuestLogout();
         console.log('\nAll scenarios passed ✓');
     } finally {
         console.log('\nCleaning up...');

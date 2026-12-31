@@ -18,10 +18,13 @@ export interface TokenPayload {
 
 export const SESSION_IDLE_MS = 10 * 60 * 1000; // 10 minutes
 
+// ActiveSession.library records a seat claim. Only approved patrons claim one.
+// Authorization and billing always use the current library on the user row.
+export const NO_SEAT = '';
+
 export async function signToken(payload: TokenPayload): Promise<string> {
     const jti = payload.jti || crypto.randomUUID();
-    const { jti: _ignored, ...rest } = payload;
-    return new SignJWT(rest as unknown as Record<string, unknown>)
+    return new SignJWT({ ...payload })
         .setProtectedHeader({ alg: 'HS256' })
         .setJti(jti)
         .setIssuedAt()
@@ -45,57 +48,62 @@ export function comparePassword(plain: string, hash: string): boolean {
     return compareSync(plain, hash);
 }
 
-export async function requireAuth(
-    request: NextRequest
-): Promise<{ user: TokenPayload } | NextResponse> {
+type AuthResult = { user: TokenPayload & { jti: string; status: 'APPROVED' | 'PENDING' } };
+
+function expiredSession() {
+    return NextResponse.json({ error: 'Session expired', code: 'SESSION_EXPIRED' }, { status: 401 });
+}
+
+export async function requireAuth(request: NextRequest): Promise<AuthResult | NextResponse> {
     const authHeader = request.headers.get('Authorization');
     if (!authHeader?.startsWith('Bearer ')) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    return requireSession(authHeader.slice(7));
+}
 
+export async function requireSession(token: string): Promise<AuthResult | NextResponse> {
+    let claims: TokenPayload;
     try {
-        const token = authHeader.slice(7);
-        const user = await verifyToken(token);
-        return { user };
+        claims = await verifyToken(token);
     } catch {
-        return NextResponse.json({ error: 'Invalid or expired token' }, { status: 401 });
+        return expiredSession();
     }
-}
+    const { jti, userId } = claims;
+    if (!jti || !userId) return expiredSession();
 
-// Only live, approved sessions can be extended, even for tokens issued before approval.
-export async function touchPatronSession(user: TokenPayload) {
-    if (!user.jti) return 'EXPIRED';
-    const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
-    const session = { jti: user.jti, userId: user.userId };
-    const { count } = await prisma.activeSession.updateMany({
-        where: { ...session, lastActivity: { gte: cutoff }, user: { status: 'APPROVED' } },
-        data: { lastActivity: new Date() },
+    const session = await prisma.activeSession.findUnique({
+        where: { jti, userId, lastActivity: { gt: new Date(Date.now() - SESSION_IDLE_MS) } },
+        select: { library: true, user: { select: { username: true, role: true, status: true, library: true } } },
     });
-    if (count) return 'ACTIVE';
+    if (!session?.user) return expiredSession();
 
-    const patron = await prisma.user.findUnique({ where: { id: user.userId }, select: { status: true } });
-    if (patron?.status === 'PENDING') return 'PENDING';
-    await prisma.activeSession.deleteMany({ where: { ...session, lastActivity: { lt: cutoff } } });
-    return 'EXPIRED';
+    const { username, role, status, library } = session.user;
+    if (status === 'BANNED' || (status === 'PENDING' && role !== 'PATRON')) {
+        return NextResponse.json({ error: 'Account is not active' }, { status: 403 });
+    }
+    // Approval requires a fresh login under the library lock.
+    if (role === 'PATRON' && status === 'APPROVED' && session.library !== library) return expiredSession();
+    return { user: { userId, jti, username, role, status, library } };
 }
 
-export async function requireActiveSession(
-    request: NextRequest
-): Promise<{ user: TokenPayload } | NextResponse> {
+// Only activity and generation requests renew the idle window. Background reads do not.
+export async function requireActiveSession(request: NextRequest, heartbeat = false): Promise<AuthResult | NextResponse> {
     const result = await requireAuth(request);
-    if (!isAuthResult(result) || result.user.role !== 'PATRON') return result;
-
-    const status = await touchPatronSession(result.user);
-    if (status === 'PENDING') {
-        return NextResponse.json({ error: 'Account is pending approval' }, { status: 403 });
+    if (!isAuthResult(result)) return result;
+    const { jti, userId } = result.user;
+    const now = new Date();
+    const touched = await prisma.activeSession.updateMany({
+        where: {
+            jti, userId, lastActivity: { gt: new Date(now.getTime() - SESSION_IDLE_MS) },
+            user: { status: 'APPROVED' },
+        },
+        data: { lastActivity: now },
+    });
+    if (result.user.status === 'PENDING') {
+        return heartbeat ? result : NextResponse.json({ error: 'Account is pending approval' }, { status: 403 });
     }
-    if (status === 'EXPIRED') {
-        return NextResponse.json(
-            { error: 'Session expired', code: 'SESSION_EXPIRED' },
-            { status: 401 }
-        );
-    }
-    return result;
+    return touched.count ? result : expiredSession();
 }
 
 export async function requirePersonalAuth(request: NextRequest) {
@@ -108,7 +116,7 @@ export async function requirePersonalAuth(request: NextRequest) {
 
 export async function requireAdmin(
     request: NextRequest
-): Promise<{ user: TokenPayload } | NextResponse> {
+): Promise<AuthResult | NextResponse> {
     const result = await requireAuth(request);
     if (result instanceof NextResponse) return result;
     if (result.user.role !== 'ADMIN' && result.user.role !== 'SUPER_ADMIN') {
@@ -119,7 +127,7 @@ export async function requireAdmin(
 
 export async function requireSuperAdmin(
     request: NextRequest
-): Promise<{ user: TokenPayload } | NextResponse> {
+): Promise<AuthResult | NextResponse> {
     const result = await requireAuth(request);
     if (result instanceof NextResponse) return result;
     if (result.user.role !== 'SUPER_ADMIN') {
@@ -129,7 +137,7 @@ export async function requireSuperAdmin(
 }
 
 export function isAuthResult(
-    result: { user: TokenPayload } | NextResponse
-): result is { user: TokenPayload } {
+    result: AuthResult | NextResponse
+): result is AuthResult {
     return 'user' in result;
 }

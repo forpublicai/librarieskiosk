@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
 
         await prisma.user.update({
             where: { id: user!.id },
-            data: { passwordHash: hashPassword(newPassword) },
+            data: { passwordHash: hashPassword(newPassword), sessions: { deleteMany: {} } },
         });
 
         return NextResponse.json({ success: true });

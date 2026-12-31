@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { DUMMY_BCRYPT_HASH } from '@/lib/security';
 import { withSurveyLibrary } from '@/lib/surveyLibrary';
 import { prisma } from '@/lib/db';
-import { comparePassword, signToken, SESSION_IDLE_MS } from '@/lib/auth';
+import { comparePassword, NO_SEAT, signToken, SESSION_IDLE_MS } from '@/lib/auth';
 import { renewalIso, resetCreditsIfNeeded, resetLibraryPoolIfNeeded } from '@/lib/credits';
 
 export async function POST(request: NextRequest) {
@@ -40,47 +40,13 @@ export async function POST(request: NextRequest) {
 
         const jti = crypto.randomUUID();
 
-        if (user.role === 'PATRON' && user.status === 'APPROVED') {
-            const admitted = await prisma.$transaction(async (tx) => {
-                // Serialize seat claims for this library, leaving other libraries independent.
-                const [library] = await tx.$queryRaw<{ name: string; maxConcurrentSessions: number }[]>`
-                    SELECT "name", "maxConcurrentSessions" FROM "Library"
-                    WHERE "name" = ${user.library} FOR UPDATE
-                `;
-                if (!library) return false;
-
-                const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
-                await tx.activeSession.deleteMany({
-                    where: {
-                        library: library.name,
-                        OR: [{ lastActivity: { lt: cutoff } }, { user: { status: { not: 'APPROVED' } } }],
-                    },
-                });
-                const active = await tx.activeSession.count({ where: { library: library.name } });
-                if (active >= library.maxConcurrentSessions) return false;
-
-                await tx.activeSession.create({
-                    data: { userId: user.id, library: library.name, jti },
-                });
-                return true;
-            });
-
-            if (!admitted) {
-                return NextResponse.json(
-                    {
-                        error: 'Library at capacity, try again later or contact library admin.',
-                        code: 'LIBRARY_AT_CAPACITY',
-                    },
-                    { status: 409 }
-                );
-            }
-        }
-
+        const needsSeat = user.role === 'PATRON' && user.status === 'APPROVED';
         await resetCreditsIfNeeded(user.id);
 
-        const loggedInUser = await prisma.user.update({
-            where: { id: user.id },
+        const login = {
+            where: { id: user.id, passwordHash: user.passwordHash, status: user.status, role: user.role, library: user.library },
             data: {
+                sessions: { create: { jti, library: needsSeat ? user.library : NO_SEAT } },
                 loginCount: { increment: 1 },
                 lastLoginAt: new Date(),
             },
@@ -93,7 +59,42 @@ export async function POST(request: NextRequest) {
                 creditsResetAt: true,
                 library: true,
             },
-        });
+        } as const;
+
+        const loggedInUser = needsSeat
+            ? await prisma.$transaction(async (tx) => {
+                // Serialize seat claims for this library, leaving other libraries independent.
+                const [library] = await tx.$queryRaw<{ name: string; maxConcurrentSessions: number }[]>`
+                    SELECT "name", "maxConcurrentSessions" FROM "Library"
+                    WHERE "name" = ${user.library} FOR UPDATE
+                `;
+                if (!library) return null;
+
+                const cutoff = new Date(Date.now() - SESSION_IDLE_MS);
+                await tx.activeSession.deleteMany({
+                    where: {
+                        library: library.name,
+                        OR: [{ lastActivity: { lt: cutoff } }, { user: { status: { not: 'APPROVED' } } }],
+                    },
+                });
+                const active = await tx.activeSession.count({
+                    where: { library: library.name, user: { role: 'PATRON', status: 'APPROVED' } },
+                });
+                if (active >= library.maxConcurrentSessions) return null;
+
+                return tx.user.update(login);
+            })
+            : await prisma.user.update(login);
+
+        if (!loggedInUser) {
+            return NextResponse.json(
+                {
+                    error: 'Library at capacity, try again later or contact library admin.',
+                    code: 'LIBRARY_AT_CAPACITY',
+                },
+                { status: 409 }
+            );
+        }
 
         const token = await signToken({
             userId: loggedInUser.id,

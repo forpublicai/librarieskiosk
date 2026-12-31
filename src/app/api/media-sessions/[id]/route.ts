@@ -23,13 +23,16 @@ export async function DELETE(
 
     const session = await prisma.mediaSession.findUnique({
         where: { id },
-        select: { userId: true, objectKey: true, thumbnailKey: true },
+        select: { userId: true, heldCredits: true, objectKey: true, thumbnailKey: true },
     });
 
     if (authResult.user.role === 'GUEST' || !session || session.userId !== authResult.user.userId) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
+    if (session.heldCredits !== null) {
+        return NextResponse.json({ error: 'Video is still processing' }, { status: 409 });
+    }
     await prisma.mediaSession.delete({ where: { id } });
 
     // Best-effort R2 cleanup after DB row is gone

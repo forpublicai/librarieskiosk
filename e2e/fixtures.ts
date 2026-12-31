@@ -5,7 +5,7 @@ export const access = process.env.KIOSK_ACCESS_TOKEN!;
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 export const test = base.extend<{ expected: Set<string> }>({
-    expected: [async ({ page, baseURL }, use) => {
+    expected: [async ({ page, baseURL }, runTest) => {
         const errors: string[] = [];
         const expected = new Set<string>();
         await page.addInitScript(() => {
@@ -37,11 +37,25 @@ export const test = base.extend<{ expected: Set<string> }>({
             const failure = response.status() + ' ' + url.pathname;
             if (!expected.delete(failure)) errors.push(failure);
         });
-        await use(expected);
-        expect(errors).toEqual([]);
-        expect([...expected]).toEqual([]);
+        try {
+            await runTest(expected);
+            expect(errors).toEqual([]);
+            expect([...expected]).toEqual([]);
+        } finally {
+            if (new URL(page.url()).origin === baseURL) await endVisit(page);
+        }
     }, { auto: true }],
 });
+
+// Tests that end while signed in share a database with the next browser.
+// Release their own session through the API and verify the token stopped working.
+async function endVisit(page: Page) {
+    const token = await page.evaluate(() => localStorage.getItem('kiosk_token'));
+    if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
+    expect((await page.request.post('/api/auth/logout', { headers })).status()).toBe(200);
+    expect((await page.request.get('/api/auth/me', { headers })).status()).toBe(401);
+}
 
 export async function visit(page: Page, path: string, title: string) {
     expect((await page.goto(path))?.status()).toBe(200);

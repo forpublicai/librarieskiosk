@@ -91,7 +91,7 @@ async function providerFetch(url: string, options: RequestInit): Promise<Respons
             response = await fetch(url, options);
         } catch (error) {
             const cause = error instanceof Error ? error.cause as NodeJS.ErrnoException | undefined : undefined;
-            if (attempt === MAX_RETRIES || (!polling && cause?.code !== 'ECONNREFUSED')) {
+            if (options.signal?.aborted || attempt === MAX_RETRIES || (!polling && cause?.code !== 'ECONNREFUSED')) {
                 throw failed('The service could not be reached. Please try again later.', error);
             }
         }
@@ -282,6 +282,7 @@ export async function pollVideoStatus(
         `${NANOGPT_BASE_URL}/api/video/status?requestId=${encodeURIComponent(runId)}`,
         {
             method: 'GET',
+            signal: AbortSignal.timeout(10_000),
             headers: {
                 'x-api-key': apiKey,
             },

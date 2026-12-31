@@ -3,6 +3,8 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import type { TokenPayload } from './auth';
 import { prisma } from './db';
+import { isR2Enabled } from '@/lib/env';
+import { getNanogptKey, pollVideoStatus } from './nanogpt';
 import { getFixedWeeklyRenewalWindow, nextFixedWeeklyRenewAt } from './creditRenewalWindow';
 import { CREDIT_COSTS, calculateCredits } from './creditCosts';
 
@@ -205,7 +207,8 @@ export async function refundCredits(userId: string, amount: number): Promise<voi
  */
 export async function settleCreditHold(
     mediaSessionId: string,
-    outcome: 'burn' | 'refund'
+    outcome: 'burn' | 'refund',
+    videoUrl?: string
 ): Promise<boolean> {
     return prisma.$transaction(async (tx) => {
         // SELECT...FOR UPDATE captures the pre-clear amount under a row lock.
@@ -226,17 +229,33 @@ export async function settleCreditHold(
 
         if (claimed.length === 0) return false;
 
-        await tx.$executeRawUnsafe(
-            claimed[0].guest || (outcome === 'refund' && claimed[0].providerPending)
-                ? `DELETE FROM "MediaSession" WHERE "id" = $1`
-                : `UPDATE "MediaSession" SET "heldCredits" = NULL WHERE "id" = $1`,
-            mediaSessionId
-        );
+        const { heldCredits, userId, guest, providerPending } = claimed[0];
 
-        if (outcome === 'burn') return true;
+        // A cleared hold alone is ambiguous on older rows. Record the outcome
+        // under the same lock so a poll can distinguish payment from refund.
+        if (guest || (outcome === 'refund' && providerPending)) {
+            await tx.$executeRawUnsafe('DELETE FROM "MediaSession" WHERE "id" = $1', mediaSessionId);
+        } else if (outcome === 'burn') {
+            // Keep the clip playable even if the worker stops before the upload.
+            await tx.$executeRawUnsafe(
+                `UPDATE "MediaSession" SET "heldCredits" = NULL,
+                    "resultUrl" = COALESCE($2, "resultUrl"),
+                    "sourceProviderUrl" = COALESCE($2, "sourceProviderUrl"),
+                    "storageStatus" = CASE WHEN "storageStatus" = 'PENDING' THEN 'PAID' ELSE "storageStatus" END
+                    WHERE "id" = $1`,
+                mediaSessionId,
+                videoUrl ?? null
+            );
+        } else {
+            await tx.$executeRawUnsafe(
+                `UPDATE "MediaSession" SET "heldCredits" = NULL, "storageStatus" = 'FAILED',
+                    "resultUrl" = NULL, "sourceProviderUrl" = NULL, "objectKey" = NULL, "thumbnailKey" = NULL
+                    WHERE "id" = $1`,
+                mediaSessionId
+            );
+        }
 
-        const { heldCredits, userId } = claimed[0];
-        if (heldCredits <= 0) return true;
+        if (outcome === 'burn' || heldCredits <= 0) return true;
 
         const { currentResetAt } = getFixedWeeklyRenewalWindow();
         const weeklyCreditsCase = weeklyCreditsSqlCase();
@@ -262,26 +281,51 @@ export async function settleCreditHold(
     });
 }
 
-/**
- * Refund credits on MediaSessions whose hold has been outstanding longer than
- * `minutesOld` — long-tail safety net for jobs whose terminal status never
- * reached the status route (server crash, browser closed, etc).
- *
- * Returns the number of holds refunded.
- */
+const VIDEO_HOLD_LIMIT_MS = 4 * 60 * 60 * 1000;
+
+// Reconcile abandoned jobs with the provider before releasing reserved credits.
 export async function sweepStaleCreditHolds(minutesOld: number): Promise<number> {
-    const cutoff = new Date(Date.now() - minutesOld * 60 * 1000);
+    const now = Date.now();
     const stale = await prisma.mediaSession.findMany({
         where: {
+            mode: 'video',
             heldCredits: { not: null },
-            createdAt: { lt: cutoff },
+            createdAt: { lt: new Date(now - minutesOld * 60 * 1000) },
         },
-        select: { id: true },
+        select: {
+            id: true, userId: true, providerRunId: true, createdAt: true,
+            user: { select: { library: true, role: true } },
+        },
     });
 
     let refunded = 0;
     for (const row of stale) {
-        if (await settleCreditHold(row.id, 'refund')) refunded += 1;
+        const apiKey = getNanogptKey(row.user.library);
+        let status = 'UNKNOWN';
+        let videoUrl: string | undefined;
+        if (row.providerRunId) {
+            try {
+                const result = await pollVideoStatus(row.providerRunId, apiKey);
+                videoUrl = result.videoUrl;
+                status = result.status.toUpperCase();
+            } catch {
+                // Leave transient failures for the next sweep, up to the hard limit.
+            }
+        }
+
+        if (status === 'COMPLETED') {
+            if (!videoUrl) continue;
+            const guest = row.user.role === 'GUEST';
+            const charged = await settleCreditHold(row.id, 'burn', guest ? undefined : videoUrl);
+            if (charged && !guest && isR2Enabled()) {
+                const { finalizeVideoUpload } = await import('@/lib/mediaPersistence');
+                await finalizeVideoUpload({
+                    userId: row.userId, mediaSessionId: row.id, providerVideoUrl: videoUrl, apiKey,
+                });
+            }
+        } else if (status === 'FAILED' || status === 'CANCELED' || now - row.createdAt.getTime() >= VIDEO_HOLD_LIMIT_MS) {
+            if (await settleCreditHold(row.id, 'refund')) refunded += 1;
+        }
     }
     return refunded;
 }
