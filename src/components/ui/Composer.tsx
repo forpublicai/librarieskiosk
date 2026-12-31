@@ -82,10 +82,11 @@ export default function Composer({
                     id={id}
                     ref={ref}
                     rows={1}
+                    autoComplete="off"
+                    readOnly={busy || disabled}
                     value={value}
                     placeholder={placeholder}
                     className="lk-composer__input"
-                    disabled={disabled}
                     autoFocus={autoFocus}
                     onChange={(e) => setValue(e.target.value)}
                     onKeyDown={(e) => {

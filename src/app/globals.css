@@ -279,6 +279,7 @@ textarea.lk-field__control { min-height: 120px; resize: vertical; }
 .lk-notice__text { font: 400 18px/28px var(--font-sans); color: var(--ink); }
 .lk-notice__icon { margin-top: 2px; }
 .lk-notice > .lk-btn { align-self: center; }
+.lk-privacy .lk-notice__text { font-size: 20px; line-height: 30px; }
 .lk-notice--info .lk-notice__icon, .lk-notice--info .lk-notice__title { color: var(--cobalt); }
 .lk-notice--success .lk-notice__icon, .lk-notice--success .lk-notice__title { color: var(--success); }
 .lk-notice--warning .lk-notice__icon, .lk-notice--warning .lk-notice__title { color: var(--warning); }

@@ -12,6 +12,7 @@ import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import Composer from '@/components/ui/Composer';
 import Notice from '@/components/ui/Notice';
 import TextField from '@/components/ui/TextField';
@@ -63,6 +64,7 @@ interface GuestMusicState {
 export default function MusicPage() {
     const { user, token, refreshUser, isLoading } = useAuth();
     const router = useRouter();
+    const privacy = usePromptPrivacy();
     const [prompt, setPrompt] = useState('');
     const [lyrics, setLyrics] = useState('');
     const [instrumental, setInstrumental] = useState(false);
@@ -168,7 +170,7 @@ export default function MusicPage() {
         }
     };
 
-    const handleGenerate = async (text: string) => {
+    const handleGenerate = async (text: string, sendAnyway = false) => {
         if (!text.trim() || loading) return;
 
         setLoading(true);
@@ -181,6 +183,7 @@ export default function MusicPage() {
             const res = await fetch('/api/music', {
                 method: 'POST',
                 headers: {
+                    ...privacy.headers(sendAnyway),
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
@@ -193,6 +196,7 @@ export default function MusicPage() {
 
             if (!res.ok) {
                 const data = await res.json();
+                if (privacy.stopped(data)) return;
                 throw new Error(data.error || 'Music generation failed');
             }
 
@@ -317,7 +321,7 @@ export default function MusicPage() {
                                 <Chip
                                     icon={instrumental ? 'check' : undefined}
                                     selected={instrumental}
-                                    onClick={() => setInstrumental((v) => !v)}
+                                    onClick={() => { privacy.clear(); setInstrumental((v) => !v); }}
                                     disabled={loading}
                                 >
                                     Instrumental only
@@ -354,17 +358,20 @@ export default function MusicPage() {
                         {showLyrics && (
                             <TextField
                                 multiline
+                                id="music-lyrics"
                                 label="Your words (optional)"
                                 hint="Leave this empty and the AI writes the words."
                                 value={lyrics}
-                                onChange={(e) => setLyrics(e.target.value)}
+                                autoComplete="off"
+                                onChange={(e) => { privacy.clear(); setLyrics(e.target.value); }}
                                 placeholder="Type your words here…"
                                 disabled={loading}
                             />
                         )}
+                        {privacy.notice(() => handleGenerate(prompt, true), showLyrics && lyrics.trim() ? 'music-lyrics' : undefined)}
                         <Composer
                             value={prompt}
-                            onChange={setPrompt}
+                            onChange={(value) => { privacy.clear(); setPrompt(value); }}
                             onSend={handleGenerate}
                             disabled={loading}
                             clearOnSend={false}

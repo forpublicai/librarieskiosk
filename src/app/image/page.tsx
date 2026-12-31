@@ -13,6 +13,7 @@ import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import Composer from '@/components/ui/Composer';
 import Notice from '@/components/ui/Notice';
 import { formatModeCost } from '@/lib/creditCosts';
@@ -57,6 +58,7 @@ interface GuestImageState {
 export default function ImagePage() {
     const { user, token, refreshUser, isLoading } = useAuth();
     const router = useRouter();
+    const privacy = usePromptPrivacy();
     const [prompt, setPrompt] = useState('');
     const [imageUrl, setImageUrl] = useState<string | null>(null);
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -166,7 +168,7 @@ export default function ImagePage() {
         }
     };
 
-    const handleGenerate = async (text: string) => {
+    const handleGenerate = async (text: string, sendAnyway = false) => {
         if (!text.trim() || loading) return;
 
         setLoading(true);
@@ -179,6 +181,7 @@ export default function ImagePage() {
             const res = await fetch('/api/image', {
                 method: 'POST',
                 headers: {
+                    ...privacy.headers(sendAnyway),
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
@@ -187,6 +190,7 @@ export default function ImagePage() {
 
             if (!res.ok) {
                 const data = await res.json();
+                if (privacy.stopped(data)) return;
                 throw new Error(data.error || 'Image generation failed');
             }
 
@@ -325,9 +329,10 @@ export default function ImagePage() {
                                 ))}
                             </div>
                         )}
+                        {privacy.notice(() => handleGenerate(prompt, true))}
                         <Composer
                             value={prompt}
-                            onChange={setPrompt}
+                            onChange={(value) => { privacy.clear(); setPrompt(value); }}
                             onSend={handleGenerate}
                             disabled={loading}
                             clearOnSend={false}
