@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:privacy:live": "node --conditions=react-server --import tsx scripts/check-prompt-privacy.ts",
     "db:migrate": "npx prisma migrate dev",
     "db:push": "npx prisma db push",
     "db:deploy": "npx prisma migrate deploy",

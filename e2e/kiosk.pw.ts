@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { editResources, startFromTask } from './resources';
-import { access, button, login, register, test, unlock, visit } from './fixtures';
+import { access, button, guest as signInAsGuest, login, register, test, unlock, visit } from './fixtures';
 import { formattedReply, guest, listen, print } from './replies';
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
@@ -106,12 +106,45 @@ test('patron can recover from failed login and open account', async ({ page, exp
     await login(page, 'patron', 'test-patron');
     await expect(page.locator('h1')).toHaveText('Hi patron, what would you like to do today?');
     await visit(page, '/chat', 'What would you like to ask?');
+    await button(page, 'Skip tour').click();
     await page.getByPlaceholder('Ask anything…').fill('Reading list');
     await button(page, 'Send message').click();
     await expect(button(page, 'Reading list')).toBeVisible();
     await page.reload();
     await button(page, 'Reading list').click();
     await expect(page.getByText('Answer: café ☕ for Reading list', { exact: true })).toBeVisible();
+    // An example in an AI answer must survive a save and not block the next question.
+    const editor = page.locator('#lk-composer');
+    await editor.fill('Show a test card');
+    const saved = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().includes('/api/conversations/'));
+    await editor.press('Enter');
+    expect((await saved).ok()).toBe(true);
+    await page.reload();
+    await button(page, 'Reading list').click();
+    await expect(page.getByText('4111 1111 1111 1111', { exact: false })).toBeVisible();
+    await editor.fill('Explain the example');
+    await editor.press('Enter');
+    await expect(page.getByText('Answer: café ☕ for Explain the example')).toBeVisible();
+
+    await expect(button(page, 'Send message')).toBeVisible();
+    await page.route('**/api/conversations/*', route => route.abort(), { times: 1 });
+    await editor.fill('One more question');
+    await editor.press('Enter');
+    await expect(page.getByRole('alert').filter({ hasText: 'We couldn’t save this chat.' })).toBeVisible();
+
+    // A declined first question still titles the chat once a later reply is saved.
+    await button(page, 'Start a new chat').click();
+    expected.add('500 /api/chat');
+    await editor.fill('Rejected prompt');
+    await editor.press('Enter');
+    await expect(page.getByText(/Prompt declined/)).toBeVisible();
+    await editor.fill('Bus times');
+    await editor.press('Enter');
+    await expect(button(page, 'Rejected prompt')).toBeVisible();
+    await page.reload();
+    await button(page, 'Rejected prompt').click();
+    await expect(page.locator('.lk-msg--user')).toHaveText(['Rejected prompt', 'Bus times']);
+    await expect(page.getByText('Answer: café ☕ for Bus times')).toBeVisible();
     await visit(page, '/account', 'patron');
     await button(page, 'Sign out').click();
     await expect(page).toHaveURL('/');
@@ -189,8 +222,9 @@ for (const [mode, title] of [
     ['chat', 'What would you like to ask?'],
 ]) {
     test(mode + ' preserves split SSE lines', async ({ page, expected }) => {
-        await guest(page);
+        await signInAsGuest(page);
         await visit(page, '/' + mode, title);
+        await button(page, 'Skip tour').click();
         if (mode === 'chat') await startFromTask(page);
         const editor = page.locator('textarea');
         const spoken = await listen(page);
@@ -212,6 +246,62 @@ for (const [mode, title] of [
             await formattedReply(page);
             await expect.poll(() => spoken).toEqual([...replies, 'Answer ready']);
         }
+
+        // A request limit can stop the draft before the privacy check runs.
+        expected.add('429 /api/' + mode);
+        await page.route('**/api/' + mode, route => route.fulfill({
+            status: 429, json: { error: 'Too many requests. Please try again in a minute.' },
+        }), { times: 1 });
+        await editor.fill('Unchecked draft');
+        await editor.press('Enter');
+        await expect(page.getByRole('alert').filter({ hasText: 'Too many requests' })).toBeVisible();
+        await expect(editor).toHaveValue('Unchecked draft');
+        await expect(page.locator('.lk-thread')).not.toContainText('Unchecked draft');
+
+        // Until accepted, a guest draft belongs only in the editor.
+        const confirm = button(page, 'Send anyway');
+        const edit = button(page, 'Edit');
+        const flagged = async (draft: string) => {
+            expected.add('422 /api/' + mode);
+            await editor.fill(draft);
+            await editor.press('Enter');
+            await expect(edit).toBeFocused();
+            await expect(editor).toHaveValue(draft);
+            await expect(page.locator('.lk-thread')).not.toContainText(draft);
+            const stored = await page.evaluate(value => JSON.stringify([localStorage, sessionStorage]).includes(value), draft);
+            expect(stored, 'a flagged draft must stay out of browser storage').toBe(false);
+        };
+        await flagged('Edit my resume');
+        await expect(edit).toHaveAccessibleDescription(/personal details/);
+        await expect(confirm).toHaveAccessibleDescription(/personal details/);
+        await editor.fill('Edit my resume again');
+        await expect(confirm).toHaveCount(0);
+        expected.add('422 /api/' + mode);
+        await editor.press('Enter');
+        await expect(page.locator('.lk-spinner')).toBeVisible();
+        await expect(button(page, 'Print').last()).toBeVisible();
+        await confirm.press('Enter');
+        await expect(page.getByText('Answer: café ☕ for Edit my resume again', { exact: true })).toBeVisible();
+        await expect(editor).toBeFocused();
+
+        // Confirmation applies only to the last request.
+        await flagged('Test government ID');
+        await expect(edit).toHaveAccessibleDescription(/last 4 digits/);
+        await expect(confirm).toHaveCount(0);
+        await edit.press('Enter');
+        await expect(editor).toBeFocused();
+
+        if (mode === 'chat') {
+            await button(page, 'Learning guide').click();
+            await button(page, "I'm new to technology and AI tools").click();
+            const question = page.getByLabel('Ask your own question');
+            expected.add('422 /api/guide');
+            await question.fill('I live at 123 Maple Way. Where is the bus stop?');
+            await question.press('Enter');
+            await confirm.click();
+            await expect(page.getByText('Guide reply.', { exact: true })).toBeVisible();
+            await expect(question).toHaveValue('');
+        }
     });
 }
 
@@ -220,7 +310,7 @@ for (const [mode, title, prompt, placeholder, tag] of [
     ['music', 'What should your song sound like?', 'Piano melody', '90s hip hop', 'audio'],
     ['video', 'What should happen in your clip?', 'Blue sky', 'A drone shot', 'video'],
 ]) {
-    test('guest generates ' + mode, async ({ page }) => {
+    test('guest generates ' + mode, async ({ page, expected }) => {
         await guest(page);
         await visit(page, '/' + mode, title);
         await page.getByPlaceholder(placeholder).fill(prompt);
@@ -236,6 +326,34 @@ for (const [mode, title, prompt, placeholder, tag] of [
             });
             expect(text).toBe('Made with AI. Check important facts.');
             expect(pages).toBe(1);
+        }
+        expected.add('422 /api/' + mode);
+        await page.getByPlaceholder(placeholder).fill('Test government ID');
+        await button(page, 'Make ' + mode).click();
+        await expect(page.locator('.lk-msg--user')).toHaveText('Test government ID');
+        await expect(result).toBeHidden();
+        await expect(button(page, 'Edit')).toBeVisible();
+        await expect(result).toBeHidden();
+        await button(page, 'Edit').click();
+        await button(page, prompt).click();
+        await expect(result).toBeVisible();
+        await expect(page.locator('.lk-msg--user')).toHaveText(prompt);
+
+        if (mode === 'music') {
+            await page.getByPlaceholder(placeholder).fill(prompt);
+            await button(page, 'Add your own words').click();
+            const words = page.getByLabel('Your words (optional)');
+            await words.fill('Edit my resume in rhyme');
+            expected.add('422 /api/music');
+            await button(page, 'Make music').click();
+            await button(page, 'Edit').click();
+            await expect(words).toBeFocused();
+            expected.add('422 /api/music');
+            await button(page, 'Make music').click();
+            await expect(button(page, 'Send anyway')).toBeVisible();
+            await words.fill('My new chorus');
+            await expect(button(page, 'Send anyway')).toHaveCount(0);
+            await expect(button(page, 'Edit')).toHaveCount(0);
         }
     });
 }
