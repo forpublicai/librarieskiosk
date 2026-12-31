@@ -22,9 +22,9 @@ async function fakeRecognizer(page: Page, status: Status = 'available') {
             onresult?: (event: object) => void;
             onerror?: (event: object) => void;
             onend?: () => void;
-            #local = false;
-            get processLocally() { return this.#local; }
-            set processLocally(value: boolean) { this.#local = value; }
+            local = false;
+            get processLocally() { return this.local; }
+            set processLocally(value: boolean) { this.local = value; }
             static async available(options: { processLocally?: boolean }) {
                 return options.processLocally ? state : 'unavailable';
             }
@@ -44,6 +44,8 @@ async function fakeRecognizer(page: Page, status: Status = 'available') {
             say: (...parts) => current()?.onresult?.({ results: parts.map(transcript => [{ transcript }]) }),
             fail: error => { current()?.onerror?.({ error }); current()?.stop(); },
         };
+        // Voice input asks only Google Chrome; the test browser says HeadlessChrome.
+        Object.defineProperty(navigator, 'userAgentData', { value: { brands: [{ brand: 'Google Chrome' }] } });
         Object.defineProperty(window, 'SpeechRecognition', { value: SpeechRecognition, configurable: true });
     }, status);
 }

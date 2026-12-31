@@ -22,18 +22,27 @@ describe('localRecognizer', () => {
         if (local) Object.defineProperty(Recognizer.prototype, 'processLocally', { value: false, writable: true });
         return Object.assign(Recognizer, statics);
     };
+    const browser = (brand: string) => ({ userAgentData: { brands: [{ brand: 'Chromium' }, { brand }] } });
+    const navigator = browser('Google Chrome');
     const statics = { available: async () => 'available', install: async () => true };
 
     it('accepts a browser that can keep speech on the device', () => {
         const SpeechRecognition = recognizer(true, statics);
-        expect(localRecognizer({ SpeechRecognition })).toBe(SpeechRecognition);
+        expect(localRecognizer({ navigator, SpeechRecognition })).toBe(SpeechRecognition);
     });
 
     it('refuses browsers that would send the sound to a server', () => {
-        expect(localRecognizer({})).toBeNull();
-        expect(localRecognizer({ webkitSpeechRecognition: recognizer(true, statics) })).toBeNull();
-        expect(localRecognizer({ SpeechRecognition: recognizer(false, statics) })).toBeNull();
-        expect(localRecognizer({ SpeechRecognition: recognizer(true, {}) })).toBeNull();
+        expect(localRecognizer({ navigator })).toBeNull();
+        expect(localRecognizer({ navigator, webkitSpeechRecognition: recognizer(true, statics) })).toBeNull();
+        expect(localRecognizer({ navigator, SpeechRecognition: recognizer(false, statics) })).toBeNull();
+        expect(localRecognizer({ navigator, SpeechRecognition: recognizer(true, {}) })).toBeNull();
+    });
+
+    it('never asks other Chromium browsers, where the question can crash the page', () => {
+        const SpeechRecognition = recognizer(true, statics);
+        expect(localRecognizer({ SpeechRecognition })).toBeNull();
+        expect(localRecognizer({ navigator: {}, SpeechRecognition })).toBeNull();
+        expect(localRecognizer({ navigator: browser('HeadlessChrome'), SpeechRecognition })).toBeNull();
     });
 });
 

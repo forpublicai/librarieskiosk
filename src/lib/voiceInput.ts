@@ -57,13 +57,23 @@ export function voiceInputAllowed(
     return slug !== '' && libraries.split(',').some((entry) => normalizeSlug(entry).toLowerCase() === slug);
 }
 
+interface BrowserScope {
+    SpeechRecognition?: LocalRecognizer;
+    navigator?: { userAgentData?: { brands: { brand: string }[] } };
+}
+
 /**
  * The browser's recognizer, only if it can be told to stay on this device.
  * Older browsers ignore `processLocally` and send the sound to a server, so
  * they get no voice input at all.
+ *
+ * Only Google Chrome is accepted. Other Chromium browsers can show the same API
+ * without the part behind it, and there even calling `available()` can crash the
+ * page (headless Chromium, and Electron before its fix: electron/electron#52955).
  */
 export function localRecognizer(scope: object): LocalRecognizer | null {
-    const { SpeechRecognition: Recognizer } = scope as { SpeechRecognition?: LocalRecognizer };
+    const { SpeechRecognition: Recognizer, navigator } = scope as BrowserScope;
+    if (!navigator?.userAgentData?.brands.some(({ brand }) => brand === 'Google Chrome')) return null;
     if (!Recognizer || !('processLocally' in Recognizer.prototype)) return null;
     if (typeof Recognizer.available !== 'function' || typeof Recognizer.install !== 'function') return null;
     return Recognizer;
