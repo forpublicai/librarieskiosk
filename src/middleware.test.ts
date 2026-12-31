@@ -20,6 +20,26 @@ describe('configured kiosk gate', () => {
         vi.unstubAllEnvs();
     });
 
+    it('allows a public health read without granting kiosk access', async () => {
+        const response = await middleware(new NextRequest('https://kiosk.example/api/health'));
+        expect(response.headers.get('x-middleware-next')).toBe('1');
+        expect(response.headers.has('set-cookie')).toBe(false);
+    });
+
+    it.each([
+        ['GET', '/'],
+        ['GET', '/api/auth/me'],
+        ['GET', '/api/health/details'],
+        ['GET', '/api/healthcheck'],
+        ['POST', '/api/health'],
+        ['HEAD', '/api/health'],
+    ])('rejects a forged cookie on %s %s', async (method, path) => {
+        const request = new NextRequest(new URL(path, url), {
+            method, headers: { cookie: 'kiosk_access=true' },
+        });
+        expect((await middleware(request)).status).toBe(403);
+    });
+
     it.each([
         new NextRequest(url),
         new NextRequest(url, { headers: { cookie: 'kiosk_access=true' } }),

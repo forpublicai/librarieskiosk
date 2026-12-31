@@ -13,6 +13,10 @@ export async function middleware(request: NextRequest) {
     const token = process.env.KIOSK_ACCESS_TOKEN || '';
     const { pathname, searchParams } = request.nextUrl;
 
+    if (request.method === 'GET' && pathname === '/api/health') {
+        return NextResponse.next();
+    }
+
     // Cron routes have their own CRON_SECRET authorization and must be
     // reachable by Vercel without a kiosk browser cookie.
     if (pathname.startsWith('/api/cron/')) {
