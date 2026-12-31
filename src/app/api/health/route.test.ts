@@ -62,8 +62,8 @@ describe('GET /api/health', () => {
         await expectHealth(503, { ...healthy, nanogpt: 'missing' });
     });
 
-    it('requires all R2 credentials only when storage is enabled', async () => {
-        vi.stubEnv('USE_R2_PERSISTENCE', 'true');
+    it.each(['true', '1', 'YES'])('requires all R2 credentials with USE_R2_PERSISTENCE=%s', async flag => {
+        vi.stubEnv('USE_R2_PERSISTENCE', flag);
         vi.stubEnv('R2_ACCOUNT_ID', 'account');
         vi.stubEnv('R2_ENDPOINT', 'https://storage.example');
         vi.stubEnv('R2_BUCKET', 'bucket');

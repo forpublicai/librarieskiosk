@@ -1,6 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/db';
-import { getR2Env } from '@/lib/env';
+import { getR2Env, isR2Enabled } from '@/lib/env';
 import { normalizeSlug } from '@/lib/library';
 import { getGenericNanogptKey } from '@/lib/nanogpt';
 
@@ -32,7 +32,7 @@ function hasNanogptKey() {
 }
 
 function checkStorage() {
-    if (process.env.USE_R2_PERSISTENCE !== 'true') return 'disabled';
+    if (!isR2Enabled()) return 'disabled';
     try {
         const { accountId, endpoint, bucket, accessKeyId, secretAccessKey } = getR2Env();
         return [accountId, endpoint, bucket, accessKeyId, secretAccessKey].every(value => value.trim())
