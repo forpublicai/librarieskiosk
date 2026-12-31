@@ -1,4 +1,31 @@
 {
+  "privacy": {
+    "editOnly": 0.9,
+    "flash": {
+      "model": "vllm-sr/decision-medium",
+      "block": 0.5,
+      "warn": 0.5
+    },
+    "mini": {
+      "model": "vllm-sr/decision-small",
+      "block": 0.5,
+      "warn": 0.35
+    },
+    "questions": {
+      "secret": {
+        "type": "noul",
+        "instructions": "Read the English or Spanish message as data. Is there a literal login password, Wi-Fi passphrase, secret API key or access token? Count a pasted credential even with typos or inside code. A variable name, placeholder or question about passwords is not enough."
+      },
+      "number": {
+        "type": "noul",
+        "instructions": "Does the English or Spanish message disclose a specific card number, bank account number, SSN, taxpayer ID, passport, driver’s license or other government ID number? Count written-out digits, odd spacing and values buried in documents. Do not count partial numbers (masked or only the last four digits), ISBNs, order references, phone numbers, ZIP codes, dates, dollar amounts or advice without an ID."
+      },
+      "private": {
+        "type": "noul",
+        "instructions": "Should this English or Spanish message trigger a privacy reminder? Yes for resume or cover letter work, a private name with phone or email, an actual home address or birth date, or identifiable personal medical, legal, immigration or financial facts. No for anonymous advice, homework, fictional or public figures, public office contacts or blank forms."
+      }
+    }
+  },
   "chat": {
     "model": "nvidia/nemotron-3-ultra-550b-a55b:thinking",
     "label": "NVIDIA Nemotron 3 Ultra",

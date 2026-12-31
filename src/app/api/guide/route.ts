@@ -18,6 +18,7 @@ import {
     TIER_CAPS,
 } from '@/lib/guidePrompt';
 import { reserveGuideExchange } from '@/lib/guideQuota';
+import { privacyResponse } from '@/lib/promptPrivacy';
 import { limitGeneration } from '@/lib/rateLimit';
 import { readGenerationBody } from '@/lib/generationInput';
 import modelConfig from '@/config/models.json';
@@ -67,6 +68,10 @@ export async function POST(request: NextRequest) {
         const blocked = await limitGeneration(authResult.user, true);
         if (blocked) return blocked;
 
+        const key = getGenericNanogptKey();
+        const stop = await privacyResponse(request, [question.trim()], key);
+        if (stop) return stop;
+
         // Reserve before the model call. Provider failures still consume the
         // per-auth-session opportunity, matching the UX promise and avoiding a
         // second race surface in the catch path.
@@ -89,7 +94,7 @@ export async function POST(request: NextRequest) {
         ];
 
         const model = modelConfig.chat.model;
-        const response = await chatComplete(messages, model, getGenericNanogptKey(), { maxTokens: cap.maxTokens });
+        const response = await chatComplete(messages, model, key, { maxTokens: cap.maxTokens });
 
         if (authResult.user.role !== 'GUEST') {
             // creditsUsed=0: the guide is free; this row is for visibility only.

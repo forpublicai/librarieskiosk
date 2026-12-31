@@ -4,20 +4,42 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const realFetch = globalThis.fetch;
+const guideQuestion = 'I live at 123 Maple Way. Where is the bus stop?';
 globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin !== 'https://nano-gpt.com') return realFetch(input, init);
 
     const request = new Request(input, init);
     const path = url.pathname + url.search;
+    if (path === '/api/v1/systemone') {
+        assert.equal(request.method, 'POST');
+        assert.equal(request.headers.get('content-type'), 'application/json');
+        assert.equal(request.headers.get('x-nanogpt-api-key-masking'), 'off');
+        const { privacy } = JSON.parse(readFileSync('config/models.json', 'utf8'));
+        const body = await request.json();
+        const guide = body.state === guideQuestion;
+        assert.equal(request.headers.get('authorization'), guide ? 'Bearer local-test' : 'Bearer local-branch');
+        assert.equal(typeof body.state, 'string');
+        assert.deepEqual(body, { model: privacy.flash.model, state: body.state, questions: privacy.questions });
+        const warn = guide || body.state.startsWith('Edit my resume');
+        const block = body.state === 'Test government ID';
+        if (block || warn) await delay(500);
+        const score = (noul) => ({ type: 'noul', noul });
+        return Response.json({ answers: { secret: score(0), number: score(Number(block)), private: score(Number(warn)) } });
+    }
     const video = path === '/api/generate-video' || path === '/api/video/status?requestId=clip';
     const status = path === '/api/video/status?requestId=clip';
     assert.equal(request.method, status ? 'GET' : 'POST');
-    assert.equal(request.headers.get(video ? 'x-api-key' : 'authorization'),
-        video ? 'local-branch' : 'Bearer local-branch');
     if (!status) assert.equal(request.headers.get('content-type'), 'application/json');
 
     const data = status ? null : await request.json();
+    if (path === '/api/v1/chat/completions' && data.stream === false) {
+        assert.equal(request.headers.get('authorization'), 'Bearer local-test');
+        assert.deepEqual(data.messages.at(-1), { role: 'user', content: guideQuestion });
+        return Response.json({ choices: [{ message: { content: 'Guide reply.' } }] });
+    }
+    assert.equal(request.headers.get(video ? 'x-api-key' : 'authorization'),
+        video ? 'local-branch' : 'Bearer local-branch');
     switch (path) {
         case '/api/v1/images/generations':
             assert.equal(data.prompt, 'A blue lake');
@@ -37,6 +59,7 @@ globalThis.fetch = async (input, init) => {
                 return new Response('Prompt declined', { status: 400 });
             }
             if (data.messages.at(-1).content === 'Cover letter help') return streamFormattedReply();
+            if (data.messages.at(-1).content === 'Show a test card') return streamReply('4111 1111 1111 1111');
             return streamReply(data.messages.at(-1).content);
         default:
             assert.fail('Unexpected NanoGPT path: ' + path);

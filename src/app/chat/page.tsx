@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { readChatStream } from '@/lib/sseLines';
 import { useRouter } from 'next/navigation';
 import { isCurrentSession, useAuth } from '@/components/AuthProvider';
 import Header from '@/components/Header';
@@ -12,6 +13,7 @@ import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import Composer from '@/components/ui/Composer';
 import { CHAT_STARTERS, type ChatStarter } from '@/lib/chatStarters';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
@@ -35,13 +37,17 @@ export default function ChatPage() {
     const { user, token, refreshUser, isLoading } = useAuth();
     const router = useRouter();
     const [messages, setMessages] = useState<Message[]>([]);
+    const privacy = usePromptPrivacy();
     const [input, setInput] = useState('');
     // The task the patron picked, until they send it or empty the box.
     const [starter, setStarter] = useState<ChatStarter | null>(null);
-    const [isStreaming, setIsStreaming] = useState(false);
+    const [phase, setPhase] = useState<'idle' | 'waiting' | 'streaming'>('idle');
+    const busy = phase !== 'idle';
     const [conversations, setConversations] = useState<ConversationSummary[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const [inputError, setInputError] = useState('');
+    const [saveFailed, setSaveFailed] = useState(false);
     const [guideOpen, setGuideOpen] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // Error replies this page made in this visit, so only they show as a failure notice.
@@ -57,7 +63,7 @@ export default function ChatPage() {
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
+    }, [messages, busy]); // The Copy and Print row appears when streaming ends.
 
     useEffect(() => {
         if (!user || hydratedRef.current) return;
@@ -99,6 +105,9 @@ export default function ChatPage() {
             });
             if (res.ok) {
                 const data = await res.json();
+                privacy.clear();
+                setInputError('');
+                setSaveFailed(false);
                 setMessages(data.conversation.messages as Message[]);
                 setActiveConvId(id);
             }
@@ -111,24 +120,28 @@ export default function ChatPage() {
         const title = msgs[0]?.content.slice(0, 60) || 'New Chat';
         try {
             if (convId) {
-                await fetch(`/api/conversations/${convId}`, {
+                const res = await fetch(`/api/conversations/${convId}`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                     body: JSON.stringify({ messages: msgs, title }),
                 });
+                setSaveFailed(!res.ok);
             } else {
                 const res = await fetch('/api/conversations', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                     body: JSON.stringify({ mode: 'chat', title, messages: msgs }),
                 });
+                setSaveFailed(!res.ok);
                 if (res.ok) {
                     const data = await res.json();
                     setActiveConvId(data.conversation.id);
                     if (isCurrentSession(token)) await loadConversations();
                 }
             }
-        } catch { /* ignore */ }
+        } catch {
+            setSaveFailed(true);
+        }
     };
 
     const changeInput = (value: string) => {
@@ -143,6 +156,9 @@ export default function ChatPage() {
     };
 
     const handleNewChat = () => {
+        privacy.clear();
+        setInputError('');
+        setSaveFailed(false);
         setMessages([]);
         setActiveConvId(null);
         setAnnouncement('');
@@ -178,14 +194,14 @@ export default function ChatPage() {
         URL.revokeObjectURL(url);
     };
 
-    const sendMessage = async (content: string) => {
-        if (!content.trim() || isStreaming) return;
+    const sendMessage = async (content: string, sendAnyway = false) => {
+        if (!content.trim() || busy) return;
 
         const userMessage: Message = { role: 'user', content: content.trim() };
         const newMessages = [...messages, userMessage];
-        setMessages(newMessages);
-        setInput('');
-        setIsStreaming(true);
+        let accepted = false;
+        setInputError('');
+        setPhase('waiting');
         setAnnouncement('');
 
         const controller = new AbortController();
@@ -196,73 +212,37 @@ export default function ChatPage() {
         try {
             const res = await fetch('/api/chat', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                    ...privacy.headers(sendAnyway),
+                },
                 body: JSON.stringify({ messages: recentMessages(newMessages, 'chat') }),
                 signal: controller.signal,
             });
 
             if (!res.ok) {
-                let errMessage = 'Chat failed';
-                try { const errData = await res.json(); errMessage = errData.error || errMessage; } catch { }
-                throw new Error(errMessage);
-            }
-
-            const reader = res.body?.getReader();
-            if (!reader) throw new Error('No stream reader');
-
-            const decoder = new TextDecoder();
-            // SSE events can be split across network chunks; buffer until we see a
-            // newline so a `data:` line straddling a chunk boundary isn't dropped
-            // (which previously left the assistant reply blank).
-            let sseBuffer = '';
-            let streamDone = false;
-            setMessages((prev) => [...prev, { role: 'assistant', content: '' }]);
-
-            // Parse one SSE line. `.trim()` also strips the trailing \r of CRLF
-            // line endings. Returns true once the terminating [DONE] is seen.
-            const processSseLine = (rawLine: string): boolean => {
-                const line = rawLine.trim();
-                if (!line.startsWith('data:')) return false;
-                const data = line.slice(5).trim();
-                if (data === '[DONE]') return true;
-                try {
-                    const parsed = JSON.parse(data);
-                    const content = parsed.choices?.[0]?.delta?.content;
-                    if (content) {
-                        assistantContent += content;
-                        setMessages((prev) => {
-                            const updated = [...prev];
-                            updated[updated.length - 1] = { role: 'assistant', content: assistantContent };
-                            return updated;
-                        });
-                    }
-                } catch { /* incomplete or non-JSON data line — ignore */ }
-                return false;
-            };
-
-            while (!streamDone) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                sseBuffer += decoder.decode(value, { stream: true });
-
-                let newlineIdx: number;
-                while ((newlineIdx = sseBuffer.indexOf('\n')) !== -1) {
-                    const line = sseBuffer.slice(0, newlineIdx);
-                    sseBuffer = sseBuffer.slice(newlineIdx + 1);
-                    if (processSseLine(line)) { streamDone = true; break; }
+                const data = await res.json().catch(() => ({}));
+                if (privacy.stopped(data)) return;
+                // An input or request limit stopped this draft before the privacy check.
+                if ([400, 413, 429].includes(res.status)) {
+                    setInputError(data.error || 'Please try again.');
+                    return;
                 }
+                setMessages(newMessages);
+                throw new Error(data.error || 'Please try again.');
             }
 
-            // Flush the decoder and process a final line that arrived without a
-            // trailing newline, so a valid one-line stream isn't lost to the
-            // blank-response fallback below.
-            if (!streamDone) {
-                sseBuffer += decoder.decode();
-                if (sseBuffer.trim().length > 0) processSseLine(sseBuffer);
-            }
+            accepted = true;
+            setInput('');
+            setStarter(null);
+            setMessages(newMessages);
+            await readChatStream(res, (delta) => {
+                if (!assistantContent) setPhase('streaming');
+                assistantContent += delta;
+                setMessages([...newMessages, { role: 'assistant', content: assistantContent }]);
+            });
 
-            // Surface a clear message instead of a blank bubble when the model
-            // returns no text (empty stream / reasoning-only / upstream cutoff).
             const finalContent = assistantContent.trim().length > 0
                 ? assistantContent
                 : 'The assistant didn’t return a response. Please try sending your message again.';
@@ -273,6 +253,7 @@ export default function ChatPage() {
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {
+                if (!accepted) return;
                 // Stopped by the patron: keep what arrived so far.
                 const stoppedMessages = assistantContent.trim()
                     ? [...newMessages, { role: 'assistant' as const, content: assistantContent }]
@@ -284,23 +265,19 @@ export default function ChatPage() {
             } else {
                 const errorContent = `Error: ${err instanceof Error ? err.message : 'Something went wrong'}`;
                 setErrorReplies((prev) => [...prev, errorContent]);
-                setMessages((prev) => [...prev.filter((m) => m.role !== 'assistant' || m.content !== ''), {
+                setMessages((prev) => [...prev, {
                     role: 'assistant',
                     content: errorContent,
                 }]);
             }
         } finally {
             abortRef.current = null;
-            setIsStreaming(false);
+            setPhase('idle');
             setAnnouncement(outcome);
         }
     };
 
     if (isLoading || !user) return null;
-
-    const last = messages[messages.length - 1];
-    const waitingForFirstToken = isStreaming && (last?.role !== 'assistant' || last.content === '');
-    const shownMessages = waitingForFirstToken && last?.role === 'assistant' ? messages.slice(0, -1) : messages;
 
     return (
         <div className="page-container">
@@ -357,19 +334,19 @@ export default function ChatPage() {
                                 <p>Ask a question, get help writing, or plan something. Chat is free.</p>
                             </div>
                         )}
-                        {shownMessages.map((msg, i) => (
+                        {messages.map((msg, i) => (
                             msg.role === 'assistant' ? (
                                 <AssistantReply
                                     key={i}
                                     content={msg.content}
                                     failed={errorReplies.includes(msg.content)}
-                                    streaming={isStreaming && i === shownMessages.length - 1}
+                                    streaming={phase === 'streaming' && i === messages.length - 1}
                                 />
                             ) : (
                                 <ChatMessage key={i} role="user">{msg.content}</ChatMessage>
                             )
                         ))}
-                        {waitingForFirstToken && <ChatMessage thinking />}
+                        {phase === 'waiting' && <ChatMessage thinking />}
                         <div ref={messagesEndRef} />
                     </div>
                 </div>
@@ -384,11 +361,15 @@ export default function ChatPage() {
                                 ))}
                             </div>
                         )}
+                        {saveFailed && <p role="alert">We couldn’t save this chat.</p>}
+                        {inputError && <p role="alert">{inputError}</p>}
+                        {privacy.notice(() => sendMessage(input, true))}
                         <Composer
+                            clearOnSend={false}
                             value={input}
-                            onChange={changeInput}
+                            onChange={(value) => { privacy.clear(); setInputError(''); changeInput(value); }}
                             onSend={sendMessage}
-                            busy={isStreaming}
+                            busy={busy}
                             onStop={() => abortRef.current?.abort()}
                             placeholder="Ask anything…"
                             hint={`Using ${modelConfig.chat.label}. Press Enter to send. Shift + Enter for a new line.`}

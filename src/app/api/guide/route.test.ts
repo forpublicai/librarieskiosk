@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/lib/promptPrivacy', () => ({ privacyResponse: async () => null }));
 
 const authUser = {
     userId: 'user_1',

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { readChatStream } from '@/lib/sseLines';
 import { useRouter } from 'next/navigation';
 import { isCurrentSession, useAuth } from '@/components/AuthProvider';
 import Header from '@/components/Header';
@@ -13,13 +14,13 @@ import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import Composer from '@/components/ui/Composer';
 import { formatModeCost } from '@/lib/creditCosts';
 import { useGenerationProgress, formatElapsed } from '@/hooks/useGenerationProgress';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
 import { recentMessages, type Message } from '@/lib/messageLimits';
 import modelConfig from '@/config/models.json';
-import { createSseDataParser } from '@/lib/sseLines';
 
 interface ConversationSummary {
     id: string;
@@ -53,8 +54,10 @@ export default function CodePage() {
     const { user, token, refreshUser, isLoading } = useAuth();
     const router = useRouter();
     const [messages, setMessages] = useState<Message[]>([]);
+    const privacy = usePromptPrivacy();
     const [input, setInput] = useState('');
-    const [isStreaming, setIsStreaming] = useState(false);
+    const [phase, setPhase] = useState<'idle' | 'waiting' | 'streaming'>('idle');
+    const busy = phase !== 'idle';
     const [codeBlocks, setCodeBlocks] = useState<Array<{ lang: string; code: string }>>([]);
     const [conversations, setConversations] = useState<ConversationSummary[]>([]);
     const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -63,13 +66,15 @@ export default function CodePage() {
     // Error replies this page made in this visit, so only they show as a failure notice.
     const [errorReplies, setErrorReplies] = useState<string[]>([]);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const [inputError, setInputError] = useState('');
+    const [saveFailed, setSaveFailed] = useState(false);
     // Read out once by screen readers when a reply ends, instead of every streamed word.
     const [announcement, setAnnouncement] = useState('');
     const isGuest = user?.role === 'GUEST';
     const hydratedRef = useRef(false);
 
     const progress = useGenerationProgress({
-        active: isStreaming,
+        active: busy,
         messages: CODE_PROGRESS_MESSAGES,
         intervalSec: 3,
     });
@@ -80,7 +85,7 @@ export default function CodePage() {
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [messages, isStreaming]); // The Copy and Print row appears when streaming ends.
+    }, [messages, busy]); // The Copy and Print row appears when streaming ends.
 
     // Hydrate guest state from sessionStorage once we know the role.
     useEffect(() => {
@@ -138,6 +143,9 @@ export default function CodePage() {
             });
             if (res.ok) {
                 const data = await res.json();
+                privacy.clear();
+                setInputError('');
+                setSaveFailed(false);
                 setMessages(data.conversation.messages as Message[]);
                 setActiveConvId(id);
             }
@@ -150,27 +158,34 @@ export default function CodePage() {
         const title = msgs[0]?.content.slice(0, 60) || 'New Code Chat';
         try {
             if (convId) {
-                await fetch(`/api/conversations/${convId}`, {
+                const res = await fetch(`/api/conversations/${convId}`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                     body: JSON.stringify({ messages: msgs, title }),
                 });
+                setSaveFailed(!res.ok);
             } else {
                 const res = await fetch('/api/conversations', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                     body: JSON.stringify({ mode: 'code', title, messages: msgs }),
                 });
+                setSaveFailed(!res.ok);
                 if (res.ok) {
                     const data = await res.json();
                     setActiveConvId(data.conversation.id);
                     if (isCurrentSession(token)) await loadConversations();
                 }
             }
-        } catch { /* ignore */ }
+        } catch {
+            setSaveFailed(true);
+        }
     };
 
     const handleNewChat = () => {
+        privacy.clear();
+        setInputError('');
+        setSaveFailed(false);
         setMessages([]);
         setActiveConvId(null);
         setAnnouncement('');
@@ -187,14 +202,14 @@ export default function CodePage() {
         } catch { /* ignore */ }
     };
 
-    const sendMessage = async (content: string) => {
-        if (!content.trim() || isStreaming) return;
+    const sendMessage = async (content: string, sendAnyway = false) => {
+        if (!content.trim() || busy) return;
 
         const userMessage: Message = { role: 'user', content: content.trim() };
         const newMessages = [...messages, userMessage];
-        setMessages(newMessages);
-        setInput('');
-        setIsStreaming(true);
+        let accepted = false;
+        setInputError('');
+        setPhase('waiting');
         setAnnouncement('');
 
         const controller = new AbortController();
@@ -205,51 +220,35 @@ export default function CodePage() {
         try {
             const res = await fetch('/api/code', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                    ...privacy.headers(sendAnyway),
+                },
                 body: JSON.stringify({ messages: recentMessages(newMessages, 'code') }),
                 signal: controller.signal,
             });
 
             if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error || 'Code generation failed');
-            }
-
-            const reader = res.body?.getReader();
-            if (!reader) throw new Error('No stream reader');
-
-            const decoder = new TextDecoder();
-            const sse = createSseDataParser();
-            setMessages((prev) => [...prev, { role: 'assistant', content: '' }]);
-
-            const handleData = (data: string): boolean => {
-                if (data === '[DONE]') return true;
-                try {
-                    const parsed = JSON.parse(data);
-                    const content = parsed.choices?.[0]?.delta?.content;
-                    if (content) {
-                        assistantContent += content;
-                        setMessages((prev) => {
-                            const updated = [...prev];
-                            updated[updated.length - 1] = { role: 'assistant', content: assistantContent };
-                            return updated;
-                        });
-                    }
-                } catch { }
-                return false;
-            };
-
-            let finished = false;
-            while (true) {
-                const { done, value } = await reader.read();
-                const text = done ? decoder.decode() : decoder.decode(value, { stream: true });
-                const payloads = done ? [...sse.push(text), ...sse.flush()] : sse.push(text);
-                for (const data of payloads) {
-                    if (finished) break;
-                    if (handleData(data)) finished = true;
+                const data = await res.json().catch(() => ({}));
+                if (privacy.stopped(data)) return;
+                // An input or request limit stopped this draft before the privacy check.
+                if ([400, 413, 429].includes(res.status)) {
+                    setInputError(data.error || 'Please try again.');
+                    return;
                 }
-                if (done) break;
+                setMessages(newMessages);
+                throw new Error(data.error || 'Please try again.');
             }
+
+            accepted = true;
+            setInput('');
+            setMessages(newMessages);
+            await readChatStream(res, (delta) => {
+                if (!assistantContent) setPhase('streaming');
+                assistantContent += delta;
+                setMessages([...newMessages, { role: 'assistant', content: assistantContent }]);
+            });
 
             const finalContent = assistantContent.trim()
                 ? assistantContent
@@ -261,6 +260,7 @@ export default function CodePage() {
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {
+                if (!accepted) return refreshUser();
                 // Stopped by the patron: keep what arrived so far.
                 const stoppedMessages = assistantContent.trim()
                     ? [...newMessages, { role: 'assistant' as const, content: assistantContent }]
@@ -272,14 +272,14 @@ export default function CodePage() {
             } else {
                 const errorContent = `Error: ${err instanceof Error ? err.message : 'Something went wrong'}`;
                 setErrorReplies((prev) => [...prev, errorContent]);
-                setMessages((prev) => [...prev.filter((m) => m.role !== 'assistant' || m.content !== ''), {
+                setMessages((prev) => [...prev, {
                     role: 'assistant',
                     content: errorContent,
                 }]);
             }
         } finally {
             abortRef.current = null;
-            setIsStreaming(false);
+            setPhase('idle');
             setAnnouncement(outcome);
         }
     };
@@ -287,10 +287,6 @@ export default function CodePage() {
     if (isLoading || !user) return null;
 
     const latestCode = codeBlocks.length > 0 ? codeBlocks[codeBlocks.length - 1] : null;
-    const last = messages[messages.length - 1];
-    const waitingForFirstToken = isStreaming && (last?.role !== 'assistant' || last.content === '');
-    const shownMessages = waitingForFirstToken && last?.role === 'assistant' ? messages.slice(0, -1) : messages;
-
     return (
         <div className="page-container">
             <Header title="Code" tool="code" actions={
@@ -364,19 +360,19 @@ export default function CodePage() {
                                 <p>Describe a web page, a program or a fix. You do not need to know how to code.</p>
                             </div>
                         )}
-                        {shownMessages.map((msg, i) => (
+                        {messages.map((msg, i) => (
                             msg.role === 'assistant' ? (
                                 <AssistantReply
                                     key={i}
                                     content={msg.content}
                                     failed={errorReplies.includes(msg.content)}
-                                    streaming={isStreaming && i === shownMessages.length - 1}
+                                    streaming={phase === 'streaming' && i === messages.length - 1}
                                 />
                             ) : (
                                 <ChatMessage key={i} role="user">{msg.content}</ChatMessage>
                             )
                         ))}
-                        {waitingForFirstToken && (
+                        {phase === 'waiting' && (
                             <ChatMessage thinking={`${progress.message} ${formatElapsed(progress.elapsedSec)}`} />
                         )}
                         <div ref={messagesEndRef} />
@@ -393,11 +389,15 @@ export default function CodePage() {
                                 ))}
                             </div>
                         )}
+                        {saveFailed && <p role="alert">We couldn’t save this chat.</p>}
+                        {inputError && <p role="alert">{inputError}</p>}
+                        {privacy.notice(() => sendMessage(input, true))}
                         <Composer
+                            clearOnSend={false}
                             value={input}
-                            onChange={setInput}
+                            onChange={(value) => { privacy.clear(); setInputError(''); setInput(value); }}
                             onSend={sendMessage}
-                            busy={isStreaming}
+                            busy={busy}
                             onStop={() => abortRef.current?.abort()}
                             placeholder="Write a Python function to…"
                             hint={`Using ${modelConfig.coding.label}. Uses ${formatModeCost('code')} per message. Press Enter to send. Shift + Enter for a new line.`}

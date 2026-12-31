@@ -2,6 +2,9 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireActiveSession, isAuthResult } from '@/lib/auth';
+import { privacyResponse } from '@/lib/promptPrivacy';
+import { readVisualPrompt } from '@/lib/generationInput';
+import { limitGeneration } from '@/lib/rateLimit';
 import { submitVideoGeneration, getNanogptKey } from '@/lib/nanogpt';
 import {
     deductCredits,
@@ -23,17 +26,15 @@ export async function POST(request: NextRequest) {
 
     const isGuest = authResult.user.role === 'GUEST';
 
-    let parsed: { prompt?: unknown; duration?: unknown };
-    try {
-        parsed = await request.json();
-    } catch {
-        return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-    }
+    const body = await readVisualPrompt(request);
+    if (body instanceof NextResponse) return body;
+    const { prompt, duration } = body;
+    const blocked = await limitGeneration(authResult.user);
+    if (blocked) return blocked;
 
-    const { prompt, duration = 6 } = parsed;
-    if (!prompt || typeof prompt !== 'string') {
-        return NextResponse.json({ error: 'Prompt is required' }, { status: 400 });
-    }
+    const key = getNanogptKey(authResult.user.library);
+    const stop = await privacyResponse(request, [prompt], key);
+    if (stop) return stop;
 
     const durationSec = Number(duration) === 10 ? 10 : 6;
     const creditCost = calculateCredits('video', durationSec);
@@ -54,12 +55,7 @@ export async function POST(request: NextRequest) {
     // refund the credits we just deducted — the client has no way to recover
     // them otherwise.
     try {
-        const result = await submitVideoGeneration(
-            prompt,
-            model,
-            getNanogptKey(authResult.user.library),
-            durationSec
-        );
+        const result = await submitVideoGeneration(prompt, model, key, durationSec);
 
         const pending = await createPendingVideoSession({
             userId: authResult.user.userId,

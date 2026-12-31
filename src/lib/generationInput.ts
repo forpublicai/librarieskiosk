@@ -61,5 +61,18 @@ export async function readMessages(request: Request, mode: ChatMode) {
         }
         messages.push({ role, content });
     }
-    return messages.length ? messages : invalid('Messages array is required');
+    if (!messages.length) return invalid('Messages array is required');
+    const last = messages[messages.length - 1];
+    if (last.role !== 'user' || !last.content.trim()) return invalid('A message is required');
+    return messages;
+}
+
+export async function readVisualPrompt(request: Request) {
+    const maxChars = messageLimits.chat.perMessage;
+    const body = await readGenerationBody(request, maxChars);
+    if (body instanceof NextResponse) return body;
+    const { prompt, duration } = body;
+    if (typeof prompt !== 'string' || !prompt.trim()) return invalid('A prompt is required');
+    if (prompt.length > maxChars) return invalid(`Please keep your prompt to ${maxChars} characters or fewer.`);
+    return { prompt, duration };
 }

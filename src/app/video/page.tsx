@@ -12,6 +12,7 @@ import ToolLayout from '@/components/ToolLayout';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
 import Chip from '@/components/ui/Chip';
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import Composer from '@/components/ui/Composer';
 import Notice from '@/components/ui/Notice';
 import { calculateCredits, formatCredits } from '@/lib/creditCosts';
@@ -58,6 +59,7 @@ interface GuestVideoState {
 export default function VideoPage() {
     const { user, token, refreshUser, isLoading } = useAuth();
     const router = useRouter();
+    const privacy = usePromptPrivacy();
     const [prompt, setPrompt] = useState('');
     const [duration, setDuration] = useState(6);
     const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -203,7 +205,7 @@ export default function VideoPage() {
         }
     };
 
-    const handleGenerate = async (text: string) => {
+    const handleGenerate = async (text: string, sendAnyway = false) => {
         if (!text.trim() || loading) return;
         setLoading(true);
         setError('');
@@ -216,6 +218,7 @@ export default function VideoPage() {
             const res = await fetch('/api/video', {
                 method: 'POST',
                 headers: {
+                    ...privacy.headers(sendAnyway),
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`,
                 },
@@ -223,6 +226,7 @@ export default function VideoPage() {
             });
             if (!res.ok) {
                 const data = await res.json();
+                if (privacy.stopped(data)) { setLoading(false); return; }
                 throw new Error(data.error || 'Video generation failed');
             }
             const data = await res.json();
@@ -343,10 +347,11 @@ export default function VideoPage() {
                             </div>
                             <span className="lk-options__cost">{formatCredits(creditCost)}</span>
                         </div>
+                        {privacy.notice(() => handleGenerate(prompt, true))}
                         <span data-tour="video-prompt">
                             <Composer
                                 value={prompt}
-                                onChange={setPrompt}
+                                onChange={(value) => { privacy.clear(); setPrompt(value); }}
                                 onSend={handleGenerate}
                                 disabled={loading}
                                 clearOnSend={false}

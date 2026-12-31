@@ -16,6 +16,7 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/credits', () => ({ deductCredits: deduct, calculateCredits: () => 1, logUsage: vi.fn() }));
 vi.mock('@/lib/status', () => ({ requireApproved: async () => null }));
 vi.mock('@/lib/rateLimit', () => ({ limitGeneration: limit }));
+vi.mock('@/lib/promptPrivacy', () => ({ privacyResponse: async () => null }));
 vi.mock('@/lib/mediaPersistence', () => ({}));
 
 function request(body: object) {
@@ -58,6 +59,7 @@ describe.each([
         for (const messages of [
             [...full, prompt], Array(81).fill(prompt), [{ ...prompt, content: 'x'.repeat(perMessage + 1) }],
             [{ role: 'system', content: 'discard' }], [{ ...prompt, role: 'tool' }], [{ ...prompt, content: [] }], [null],
+            [prompt, reply], [{ ...prompt, content: '   ' }],
         ]) {
             expect((await post(request({ messages }))).status).toBe(400);
         }

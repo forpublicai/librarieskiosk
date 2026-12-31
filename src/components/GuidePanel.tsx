@@ -1,5 +1,6 @@
 'use client';
 
+import { usePromptPrivacy } from '@/components/PromptPrivacy';
 import { useState, useEffect, useRef, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import CopyButton from '@/components/CopyButton';
@@ -317,6 +318,7 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
   const [tier, setTier] = useState<GuideTier | null>(null);
   const [selectedFaqCategory, setSelectedFaqCategory] = useState<FaqCategory | null>(null);
   const [visitedUseCases, setVisitedUseCases] = useState<Set<string>>(new Set());
+  const privacy = usePromptPrivacy();
   const [freeInput, setFreeInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
   const [liveLimitReached, setLiveLimitReached] = useState(false);
@@ -491,16 +493,17 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
-  async function callLiveGuide(question: string) {
+  async function callLiveGuide(question: string, sendAnyway = false) {
     setIsThinking(true);
     try {
       const res = await fetch('/api/guide', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { ...privacy.headers(sendAnyway), 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ question, tool, tier }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (privacy.stopped(body)) { setIsThinking(false); return; }
         if ([400, 413, 429].includes(res.status) && (body.message || body.error)) {
           setIsThinking(false);
           await add({ role: 'bot', content: body.message || body.error });
@@ -509,6 +512,8 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
         throw new Error('Guide request failed');
       }
       const data = await res.json();
+      setFreeInput('');
+      setMessages(prev => [...prev, { role: 'user', content: question }]);
       if (data.limitReached) setLiveLimitReached(true);
       const segments = splitIntoBubbles(data.response || '');
       setIsThinking(false);
@@ -535,20 +540,21 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
     e.preventDefault();
     focusOptionsRef.current = false;  // typing keeps focus in the field
     const q = freeInput.trim();
-    if (!q) return;
+    if (!q || isThinking) return;
     if (countWords(q) > MAX_INPUT_WORDS) return;  // hard block; UI also disables submit
-    setFreeInput('');
 
     // Match order: use-case → FAQ → live model. The `open-question` screen and
     // the other screens went through the same chain — collapsed here.
     const ucMatch = fuzzyMatchUseCase(q, content.useCases);
     if (ucMatch && hasGettingStarted(ucMatch)) {
+      setFreeInput('');
       await renderUseCase(ucMatch, q);
       setScreen('getting-started');
       return;
     }
     const faqMatch = fuzzyMatchFaqs(q, allFaqs);
     if (faqMatch) {
+      setFreeInput('');
       await renderFaqAnswer(faqMatch, q);
     } else {
       await routeToLiveOrLimit(q);
@@ -561,17 +567,18 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
   // hitting the API (the server would just bounce it anyway).
   async function routeToLiveOrLimit(q: string) {
     if (liveLimitReached) {
+      setFreeInput('');
       await add(
         { role: 'user', content: q },
         { role: 'bot', content: LIBRARIAN_REDIRECT }
       );
       return;
     }
-    setMessages(prev => [...prev, { role: 'user', content: q }]);
     await callLiveGuide(q);
   }
 
   function resetTier() {
+    privacy.clear();
     localStorage.removeItem(tierStorageKey);
     localStorage.removeItem(LEGACY_GUIDE_TIER_KEY);
     setTier(null);
@@ -761,6 +768,7 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
 
       {screen !== 'tier-select' && (
         <div className="lk-guide__ask">
+          {privacy.notice(() => callLiveGuide(freeInput.trim(), true), `lk-guide-input-${tool}`)}
           <form className="lk-guide__form" onSubmit={(e: FormEvent) => handleFreeInputSubmit(e)}>
             <label className="lk-field__label" htmlFor={`lk-guide-input-${tool}`}>
               {screen === 'open-question' ? 'Describe what you have in mind' : 'Ask your own question'}
@@ -771,11 +779,13 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
                 ref={inputRef}
                 className="lk-field__control"
                 value={freeInput}
-                onChange={e => setFreeInput(e.target.value)}
+                autoComplete="off"
+                readOnly={isThinking}
+                onChange={e => { privacy.clear(); setFreeInput(e.target.value); }}
                 aria-invalid={tooLong ? true : undefined}
                 aria-describedby={nearLimit || tooLong ? `lk-guide-count-${tool}` : undefined}
               />
-              <IconButton icon="send" label="Ask the guide" type="submit" disabled={!freeInput.trim() || tooLong} />
+              <IconButton icon="send" label="Ask the guide" type="submit" disabled={isThinking || !freeInput.trim() || tooLong} />
             </div>
             {(nearLimit || tooLong) && (
               <p
