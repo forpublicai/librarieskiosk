@@ -17,13 +17,9 @@ import Composer from '@/components/ui/Composer';
 import { formatModeCost } from '@/lib/creditCosts';
 import { useGenerationProgress, formatElapsed } from '@/hooks/useGenerationProgress';
 import { loadGuestState, saveGuestState } from '@/lib/guestSession';
+import { recentMessages, type Message } from '@/lib/messageLimits';
 import modelConfig from '@/config/models.json';
 import { createSseDataParser } from '@/lib/sseLines';
-
-interface Message {
-    role: 'user' | 'assistant';
-    content: string;
-}
 
 interface ConversationSummary {
     id: string;
@@ -210,7 +206,7 @@ export default function CodePage() {
             const res = await fetch('/api/code', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ messages: newMessages }),
+                body: JSON.stringify({ messages: recentMessages(newMessages, 'code') }),
                 signal: controller.signal,
             });
 
@@ -255,10 +251,13 @@ export default function CodePage() {
                 if (done) break;
             }
 
-            const finalMessages = [...newMessages, { role: 'assistant' as const, content: assistantContent }];
+            const finalContent = assistantContent.trim()
+                ? assistantContent
+                : 'The assistant didn’t return a response. Please try sending your message again.';
+            const finalMessages = [...newMessages, { role: 'assistant' as const, content: finalContent }];
             setMessages(finalMessages);
             await saveConversation(finalMessages, activeConvId);
-            outcome = assistantContent.trim() ? 'Answer ready' : '';
+            outcome = assistantContent.trim() ? 'Answer ready' : finalContent;
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {

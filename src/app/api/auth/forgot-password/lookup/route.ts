@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { limitAuth } from '@/lib/rateLimit';
 import { prisma } from '@/lib/db';
 import { decoySecurityQuestion } from '@/lib/security';
 
@@ -13,11 +14,13 @@ export async function POST(request: NextRequest) {
     try {
         const { username } = await request.json();
 
-        if (!username || typeof username !== 'string') {
+        if (typeof username !== 'string' || !username.trim()) {
             return NextResponse.json({ error: 'Username is required' }, { status: 400 });
         }
 
         const normalized = username.trim().toLowerCase();
+        const blocked = await limitAuth(request, 'lookup', normalized);
+        if (blocked) return blocked;
 
         const user = await prisma.user.findUnique({
             where: { username: normalized },

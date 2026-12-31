@@ -17,6 +17,8 @@ import { deductCredits, refundCredits, logUsage, calculateCredits, InsufficientC
 import { requireApproved } from '@/lib/status';
 import { isR2Enabled } from '@/lib/env';
 import { saveProviderResult, persistMusicResult } from '@/lib/mediaPersistence';
+import { limitGeneration } from '@/lib/rateLimit';
+import { readGenerationBody } from '@/lib/generationInput';
 import modelConfig from '@/config/models.json';
 
 function musicErrorResponse(error: unknown, refunded: boolean): NextResponse {
@@ -40,75 +42,21 @@ export async function POST(request: NextRequest) {
     const statusCheck = await requireApproved(authResult.user.userId);
     if (statusCheck) return statusCheck;
 
-    // Guest accounts have ephemeral sessions; no R2 storage
-    if (authResult.user.role === 'GUEST') {
-        let creditCost = 0;
-        let creditsDeducted = false;
-        let refundSucceeded = false;
-        try {
-            const { prompt, lyrics, duration = 10 } = await request.json();
-            if (!prompt || typeof prompt !== 'string') {
-                return NextResponse.json(
-                    { error: 'Style prompt is required' },
-                    { status: 400 }
-                );
-            }
-            const durationSec = Math.max(10, Math.min(300, Number(duration) || 10));
-            creditCost = calculateCredits('music', durationSec);
-            try {
-                await deductCredits(authResult.user.userId, creditCost);
-                creditsDeducted = true;
-            } catch (error) {
-                if (error instanceof InsufficientCreditsError) {
-                    return NextResponse.json({ error: 'Insufficient credits', required: creditCost }, { status: 402 });
-                }
-                throw error;
-            }
-            const model = modelConfig.music.model;
-            await logUsage(authResult.user, 'music', model, prompt, creditCost);
-            const result = await generateMusic(prompt, lyrics || '', model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
-            // Return provider URL directly without R2 persistence
-            if (result.audioUrl) {
-                return NextResponse.json({ audioUrl: result.audioUrl, ephemeral: true });
-            }
-            if (result.audioBuffer) {
-                const base64 = Buffer.from(result.audioBuffer).toString('base64');
-                const contentType = result.contentType || 'audio/mpeg';
-                const dataUrl = `data:${contentType};base64,${base64}`;
-                return NextResponse.json({ audioUrl: dataUrl, ephemeral: true });
-            }
-            return NextResponse.json(
-                { error: 'No audio generated' },
-                { status: 500 }
-            );
-        } catch (error) {
-            // Refund the upfront deduction when generation fails (e.g. upstream
-            // 502) so a provider outage never silently consumes credits.
-            if (creditsDeducted) {
-                refundSucceeded = await refundCredits(authResult.user.userId, creditCost)
-                    .then(() => true)
-                    .catch((refundErr) => {
-                        console.error('Music refund failed:', refundErr);
-                        return false;
-                    });
-            }
-            console.error('Music error:', error);
-            return musicErrorResponse(error, refundSucceeded);
-        }
-    }
-
     let creditCost = 0;
     let creditsDeducted = false;
     let refundSucceeded = false;
     try {
-        const { prompt, lyrics, duration = 10 } = await request.json();
-
-        if (!prompt || typeof prompt !== 'string') {
-            return NextResponse.json(
-                { error: 'Style prompt is required' },
-                { status: 400 }
-            );
+        const body = await readGenerationBody(request, 16_000);
+        if (body instanceof NextResponse) return body;
+        const { prompt, lyrics = '', duration = 10 } = body;
+        if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) {
+            return NextResponse.json({ error: 'Enter a style prompt of up to 4,000 characters.' }, { status: 400 });
         }
+        if (typeof lyrics !== 'string' || lyrics.length > 12_000) {
+            return NextResponse.json({ error: 'Please use up to 12,000 characters for lyrics.' }, { status: 400 });
+        }
+        const blocked = await limitGeneration(authResult.user);
+        if (blocked) return blocked;
 
         const durationSec = Math.max(10, Math.min(300, Number(duration) || 10));
         creditCost = calculateCredits('music', durationSec);
@@ -127,11 +75,13 @@ export async function POST(request: NextRequest) {
         const model = modelConfig.music.model;
         await logUsage(authResult.user, 'music', model, prompt, creditCost);
 
-        const result = await generateMusic(prompt, lyrics || '', model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
+        const result = await generateMusic(prompt, lyrics, model, getNanogptKey(authResult.user.library), durationSec, MUSIC_POLL_BUDGET_MS);
 
-        if (!isR2Enabled()) {
-            // Legacy path
+        const guest = authResult.user.role === 'GUEST';
+        if (guest || !isR2Enabled()) {
+            const ephemeral = guest ? true : undefined;
             if (result.audioUrl) {
+                if (guest) return NextResponse.json({ audioUrl: result.audioUrl, ephemeral });
                 const mediaSessionId = await saveProviderResult(authResult.user.userId, 'music', prompt, result.audioUrl);
                 return NextResponse.json({ audioUrl: result.audioUrl, mediaSessionId });
             }
@@ -139,7 +89,7 @@ export async function POST(request: NextRequest) {
                 const base64 = Buffer.from(result.audioBuffer).toString('base64');
                 const contentType = result.contentType || 'audio/mpeg';
                 const dataUrl = `data:${contentType};base64,${base64}`;
-                return NextResponse.json({ audioUrl: dataUrl });
+                return NextResponse.json({ audioUrl: dataUrl, ephemeral });
             }
             return NextResponse.json(
                 { error: 'No audio generated' },

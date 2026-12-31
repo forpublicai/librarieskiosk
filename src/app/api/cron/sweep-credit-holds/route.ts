@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { pruneRateLimits } from '@/lib/rateLimit';
 import { sweepStaleCreditHolds } from '@/lib/credits';
 
 const ORPHAN_MINUTES = 30;
@@ -19,6 +20,7 @@ export async function GET(request: NextRequest) {
 
     try {
         const refunded = await sweepStaleCreditHolds(ORPHAN_MINUTES);
+        await pruneRateLimits();
         return NextResponse.json({
             ok: true,
             refunded,

@@ -1,8 +1,9 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { limitAuth } from '@/lib/rateLimit';
 import { prisma } from '@/lib/db';
-import { hashPassword } from '@/lib/auth';
+import { replacePassword } from '@/lib/auth';
 import { verifySecurityAnswer, DUMMY_BCRYPT_HASH } from '@/lib/security';
 
 // Uniform failure response — same status and body regardless of which check
@@ -20,7 +21,7 @@ export async function POST(request: NextRequest) {
     try {
         const { username, answer, newPassword } = await request.json();
 
-        if (!username || !answer || !newPassword) {
+        if (typeof username !== 'string' || !username.trim() || typeof answer !== 'string' || !answer || !newPassword) {
             return NextResponse.json(
                 { error: 'Username, answer, and new password are required' },
                 { status: 400 }
@@ -34,8 +35,12 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        const normalized = username.trim().toLowerCase();
+        const blocked = await limitAuth(request, 'reset', normalized);
+        if (blocked) return blocked;
+
         const user = await prisma.user.findUnique({
-            where: { username: String(username).trim().toLowerCase() },
+            where: { username: normalized },
             select: { id: true, securityAnswerHash: true, role: true, status: true },
         });
 
@@ -48,16 +53,13 @@ export async function POST(request: NextRequest) {
         // Always run bcrypt — against a dummy hash when ineligible — so the
         // response time doesn't reveal whether the account exists.
         const hashToCheck = eligible ? user!.securityAnswerHash! : DUMMY_BCRYPT_HASH;
-        const answerOk = verifySecurityAnswer(String(answer), hashToCheck);
+        const answerOk = verifySecurityAnswer(answer, hashToCheck);
 
         if (!eligible || !answerOk) {
             return failure();
         }
 
-        await prisma.user.update({
-            where: { id: user!.id },
-            data: { passwordHash: hashPassword(newPassword), sessions: { deleteMany: {} } },
-        });
+        await replacePassword(user!.id, normalized, newPassword);
 
         return NextResponse.json({ success: true });
     } catch (error) {

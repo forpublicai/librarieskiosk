@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { DUMMY_BCRYPT_HASH } from '@/lib/security';
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/lib/rateLimit', () => ({ limitAuth: async () => null, clearAuthLimits: vi.fn() }));
 const comparePassword = vi.hoisted(() => vi.fn(() => false));
 const findUnique = vi.hoisted(() => vi.fn());
 const signToken = vi.hoisted(() => vi.fn());

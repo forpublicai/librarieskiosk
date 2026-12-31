@@ -27,6 +27,7 @@ const db = vi.hoisted(() => {
     };
 });
 vi.mock('@/lib/db', () => ({ prisma: db }));
+vi.mock('@/lib/rateLimit', () => ({ limitAuth: async () => null, clearAuthLimits: vi.fn() }));
 vi.mock('@/lib/credits', () => ({
     renewalIso: vi.fn(), resetCreditsIfNeeded: vi.fn(), resetLibraryPoolIfNeeded: vi.fn(),
 }));
