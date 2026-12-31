@@ -251,10 +251,13 @@ export default function CodePage() {
                 if (done) break;
             }
 
-            const finalMessages = [...newMessages, { role: 'assistant' as const, content: assistantContent }];
+            const finalContent = assistantContent.trim()
+                ? assistantContent
+                : 'The assistant didn’t return a response. Please try sending your message again.';
+            const finalMessages = [...newMessages, { role: 'assistant' as const, content: finalContent }];
             setMessages(finalMessages);
             await saveConversation(finalMessages, activeConvId);
-            outcome = assistantContent.trim() ? 'Answer ready' : '';
+            outcome = assistantContent.trim() ? 'Answer ready' : finalContent;
             await refreshUser();
         } catch (err) {
             if (controller.signal.aborted) {

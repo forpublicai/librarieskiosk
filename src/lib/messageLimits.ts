@@ -1,6 +1,6 @@
 export const messageLimits = {
-    chat: { perMessage: 16_000, total: 64_000, maxTokens: 4096 },
-    code: { perMessage: 32_000, total: 96_000, maxTokens: 8192 },
+    chat: { perMessage: 16_000, total: 128_000, maxTokens: 16_384 },
+    code: { perMessage: 32_000, total: 192_000, maxTokens: 24_576 },
 };
 export const MAX_MESSAGES = 80;
 export type ChatMode = keyof typeof messageLimits;
@@ -13,9 +13,9 @@ export function recentMessages(messages: Message[], mode: ChatMode) {
     let start = messages.length;
     let total = 0;
     while (start > 0 && messages.length - start < MAX_MESSAGES) {
-        const length = messages[start - 1].content.length;
-        total += length;
-        if (length > limits.perMessage || total > limits.total) break;
+        const { role, content } = messages[start - 1];
+        total += content.length;
+        if (total > limits.total || (role === 'user' && content.length > limits.perMessage)) break;
         start--;
     }
     while (messages[start]?.role === 'assistant') start++;

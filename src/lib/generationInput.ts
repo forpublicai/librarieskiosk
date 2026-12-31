@@ -53,8 +53,8 @@ export async function readMessages(request: Request, mode: ChatMode) {
         }
         const { role, content } = message;
         total += content.length;
-        if (content.length > limits.perMessage) {
-            return invalid(`Please keep each message to ${limits.perMessage} characters or fewer.`);
+        if (role === 'user' && content.length > limits.perMessage) {
+            return invalid(`Please keep each of your messages to ${limits.perMessage} characters or fewer.`);
         }
         if (messages.length >= MAX_MESSAGES || total > limits.total) {
             return invalid('This conversation is too long. Please start a new one.');

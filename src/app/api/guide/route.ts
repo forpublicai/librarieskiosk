@@ -64,7 +64,8 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const tier = normalizeGuideTier(rawTier);
+        const blocked = await limitGeneration(authResult.user, true);
+        if (blocked) return blocked;
 
         // Reserve before the model call. Provider failures still consume the
         // per-auth-session opportunity, matching the UX promise and avoiding a
@@ -79,9 +80,7 @@ export async function POST(request: NextRequest) {
             });
         }
 
-        const blocked = await limitGeneration(authResult.user, true);
-        if (blocked) return blocked;
-
+        const tier = normalizeGuideTier(rawTier);
         const cap = TIER_CAPS[tier];
         const systemPrompt = buildGuideSystemPrompt(tool, tier);
         const messages = [

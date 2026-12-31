@@ -36,8 +36,8 @@ afterEach(() => {
 });
 
 describe.each([
-    ['chat', chat, 16_000, 64_000, 4096],
-    ['code', code, 32_000, 96_000, 8192],
+    ['chat', chat, 16_000, 128_000, 16_384],
+    ['code', code, 32_000, 192_000, 24_576],
 ] as const)('%s', (mode, post, perMessage, total, maxTokens) => {
     it('sends only text and approved roles with a server-controlled output cap', async () => {
         const messages = [{ role: 'system', content: 'discard' }, { ...prompt, extra: true }, reply, prompt];
@@ -74,12 +74,25 @@ describe.each([
         const long = { ...prompt, content: 'x'.repeat(perMessage) };
         const large = [...Array(total / perMessage).fill(long), prompt];
         expect(recentMessages(large, mode)).toEqual(large.slice(1));
-        expect(recentMessages([prompt, { ...reply, content: long.content + 'x' }, prompt], mode)).toEqual([prompt]);
+        expect(recentMessages([{ ...prompt, content: long.content + 'x' }, reply, prompt], mode)).toEqual([prompt]);
+    });
+
+    it('retains long replies and their prompts up to the total character limit', async () => {
+        const question = { ...prompt, content: 'x'.repeat(perMessage) };
+        const answer = { ...reply, content: 'y'.repeat(total - perMessage - prompt.content.length) };
+        const history = [question, answer, prompt];
+        expect(recentMessages(history, mode)).toEqual(history);
+        expect((await post(request({ messages: history }))).status).toBe(200);
+
+        const over = [question, { ...answer, content: answer.content + 'y' }, prompt];
+        expect(recentMessages(over, mode)).toEqual([prompt]);
+        expect((await post(request({ messages: over }))).status).toBe(400);
+        expect(fetch).toHaveBeenCalledTimes(1);
     });
 });
 
 it('enforces the actual body size independently of content-length', async () => {
-    const oversized = request({ messages: [prompt], extra: 'x'.repeat(400_000) });
+    const oversized = request({ messages: [prompt], extra: 'x'.repeat(800_000) });
     expect(oversized.headers.has('content-length')).toBe(false);
     expect((await chat(oversized)).status).toBe(413);
     expect(fetch).not.toHaveBeenCalled();

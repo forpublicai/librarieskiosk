@@ -12,6 +12,7 @@ const authUser = {
 
 const requireActiveSession = vi.hoisted(() => vi.fn());
 const requireApproved = vi.hoisted(() => vi.fn());
+const limitGeneration = vi.hoisted(() => vi.fn());
 const reserveGuideExchange = vi.hoisted(() => vi.fn());
 const chatComplete = vi.hoisted(() => vi.fn());
 const logUsage = vi.hoisted(() => vi.fn());
@@ -22,7 +23,7 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 vi.mock('@/lib/status', () => ({ requireApproved }));
-vi.mock('@/lib/rateLimit', () => ({ limitGeneration: async () => null }));
+vi.mock('@/lib/rateLimit', () => ({ limitGeneration }));
 vi.mock('@/lib/guideQuota', () => ({ reserveGuideExchange }));
 vi.mock('@/lib/nanogpt', () => ({
     chatComplete,
@@ -54,6 +55,7 @@ describe('POST /api/guide', () => {
         vi.clearAllMocks();
         requireActiveSession.mockResolvedValue({ user: authUser });
         requireApproved.mockResolvedValue(null);
+        limitGeneration.mockResolvedValue(null);
         reserveGuideExchange.mockResolvedValue({ claimed: true, exchangesUsed: 1 });
         chatComplete.mockResolvedValue('A prompt is the instruction you give the tool.');
         logUsage.mockResolvedValue(undefined);
@@ -77,6 +79,15 @@ describe('POST /api/guide', () => {
 
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual({ error: 'Invalid JSON body' });
+        expect(reserveGuideExchange).not.toHaveBeenCalled();
+        expect(chatComplete).not.toHaveBeenCalled();
+    });
+
+    it('preserves session questions when the daily limit is reached', async () => {
+        limitGeneration.mockResolvedValueOnce(Response.json({ error: 'Try later' }, { status: 429 }));
+        const response = await POST(guideRequest({ question: 'What is a prompt?', tool: 'image' }) as never);
+        expect(response.status).toBe(429);
+        expect(limitGeneration).toHaveBeenCalledWith(authUser, true);
         expect(reserveGuideExchange).not.toHaveBeenCalled();
         expect(chatComplete).not.toHaveBeenCalled();
     });
