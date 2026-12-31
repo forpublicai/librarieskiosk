@@ -5,7 +5,7 @@ export const access = process.env.KIOSK_ACCESS_TOKEN!;
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 export const test = base.extend<{ expected: Set<string> }>({
-    expected: [async ({ page, baseURL }, use) => {
+    expected: [async ({ page, baseURL }, runTest) => {
         const errors: string[] = [];
         const expected = new Set<string>();
         await page.addInitScript(() => {
@@ -38,7 +38,7 @@ export const test = base.extend<{ expected: Set<string> }>({
             if (!expected.delete(failure)) errors.push(failure);
         });
         try {
-            await use(expected);
+            await runTest(expected);
             expect(errors).toEqual([]);
             expect([...expected]).toEqual([]);
         } finally {
