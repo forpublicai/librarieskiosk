@@ -6,6 +6,7 @@ import { useAuth } from '@/components/AuthProvider';
 import CopyButton from '@/components/CopyButton';
 import Button from '@/components/ui/Button';
 import ChatMessage from '@/components/ui/ChatMessage';
+import { AI_MISTAKES_NOTE } from '@/components/ui/Composer';
 import Icon, { type IconName } from '@/components/ui/Icon';
 import IconButton from '@/components/ui/IconButton';
 import Notice from '@/components/ui/Notice';
@@ -787,6 +788,7 @@ function GuidePanelInner({ content, tool, isOpen, onClose }: GuidePanelProps & {
               />
               <IconButton icon="send" label="Ask the guide" type="submit" disabled={isThinking || !freeInput.trim() || tooLong} />
             </div>
+            <p className="lk-field__hint">{AI_MISTAKES_NOTE}</p>
             {(nearLimit || tooLong) && (
               <p
                 id={`lk-guide-count-${tool}`}

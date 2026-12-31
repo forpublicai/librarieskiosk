@@ -1,7 +1,13 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { editResources, startFromTask } from './resources';
 import { access, button, guest as signInAsGuest, login, register, test, unlock, visit } from './fixtures';
 import { formattedReply, guest, listen, print } from './replies';
+
+async function expectAiNote(container: Locator) {
+    const note = container.getByText('AI can make mistakes. Check important facts.', { exact: true });
+    await expect(note).toBeVisible();
+    await expect(note).toBeInViewport({ ratio: 1 });
+}
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
     const health = await context.request.get('/api/health', { maxRedirects: 0 });
@@ -242,6 +248,7 @@ for (const [mode, title] of [
         await expect(page.getByText('Answer: café ☕ for Give an example', { exact: true })).toBeVisible();
         const replies = ['Answer ready', 'Answer ready'];
         await expect.poll(() => spoken).toEqual(replies);
+        await expectAiNote(page.locator('.lk-composer-wrap'));
         if (mode === 'chat') {
             await formattedReply(page);
             await expect.poll(() => spoken).toEqual([...replies, 'Answer ready']);
@@ -295,6 +302,7 @@ for (const [mode, title] of [
             await button(page, 'Learning guide').click();
             await button(page, "I'm new to technology and AI tools").click();
             const question = page.getByLabel('Ask your own question');
+            await expectAiNote(page.locator('.lk-guide__form'));
             expected.add('422 /api/guide');
             await question.fill('I live at 123 Maple Way. Where is the bus stop?');
             await question.press('Enter');
@@ -313,6 +321,7 @@ for (const [mode, title, prompt, placeholder, tag] of [
     test('guest generates ' + mode, async ({ page, expected }) => {
         await guest(page);
         await visit(page, '/' + mode, title);
+        await expectAiNote(page.locator('.lk-composer-wrap'));
         await page.getByPlaceholder(placeholder).fill(prompt);
         await button(page, 'Make ' + mode).click();
         const result = tag === 'img' ? page.getByAltText('Image of: ' + prompt) : page.locator(tag);
@@ -352,6 +361,7 @@ for (const [mode, title, prompt, placeholder, tag] of [
             await expect(button(page, 'Send anyway')).toBeInViewport({ ratio: 1 });
             await expect(page.getByPlaceholder(placeholder)).toBeInViewport({ ratio: 1 });
             await expect(button(page, 'Make music')).toBeInViewport({ ratio: 1 });
+            await expectAiNote(page.locator('.lk-composer-wrap'));
             await button(page, 'Edit').click();
             await expect(words).toBeFocused();
             expected.add('422 /api/music');
