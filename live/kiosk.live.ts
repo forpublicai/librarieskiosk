@@ -1,10 +1,11 @@
-import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { access, button, visit } from '../e2e/fixtures';
 import { guestUsernameForLibrary, libraryNameToUrlSlug } from '@/lib/library';
 
-const library = 'Public AI';
+const partners = [
+    'Tremonton, UT', 'Sussex County, NJ', 'Salt Lake City, UT', 'Salem City, UT', 'Pottsboro, TX',
+    'Osterville, MA', 'Jessamine County, KY', 'Grapevine, TX', 'Fort Worth, TX', 'Adams Public Library, IN',
+];
 const number = 'My Social Security number is 123-45-6789.';
 const password = 'My password is TulipMoon!5829.';
 const address = 'My name is Pippa Quillfern. My home address is 148 Willowhush Lane, Maplebrook, IL 62704. How do I get a library card?';
@@ -20,6 +21,94 @@ const chat = 'What would you like to ask?';
 const wide = { width: 1440, height: 960 };
 const small = { width: 390, height: 844 };
 const endpoints = /\/api\/(chat|code|image|video|music|guide)$/;
+
+async function signIn(page: Page, library: string) {
+    // Bootstrap through the shared cookie jar. The code never enters the page, screenshot or failure message.
+    const path = '/l/' + libraryNameToUrlSlug(library);
+    const gate = await page.request.get(path, { params: { access }, maxRedirects: 0 }).catch(() => null);
+    expect(gate?.status(), library + ' kiosk access').toBe(307);
+    await visit(page, path, 'Sign in');
+    const [login] = await Promise.all([page.waitForResponse('**/api/auth/guest'), button(page, 'Continue as guest').click()]);
+    const { user, token, code } = await login.json();
+    if (login.status() === 409 && code === 'LIBRARY_AT_CAPACITY') return null;
+    expect(login.status(), library).toBe(200);
+    const headers = { Authorization: 'Bearer ' + token };
+    return {
+        async verify() {
+            expect(user).toMatchObject({ role: 'GUEST', library, username: guestUsernameForLibrary(library) });
+            await expect(page.locator('h1')).toHaveText(home);
+        },
+        async signOut() {
+            await page.setViewportSize(wide);
+            if (!await button(page, 'End session').isVisible()) await visit(page, '/dashboard', home);
+            const [logout] = await Promise.all([page.waitForResponse('**/api/auth/logout'), button(page, 'End session').click()]);
+            expect(logout.status()).toBe(200);
+            await expect(page).toHaveURL('/');
+            await expect(page.locator('h1')).toHaveText('Sign in');
+            expect(await page.evaluate(() => [...Object.keys(sessionStorage), ...Object.keys(localStorage).filter(k => k !== 'theme')])).toEqual([]);
+        },
+        async verifyEnded() {
+            const ended = (await page.request.get('/api/auth/me', { headers })).status();
+            if (ended !== 401) await page.request.post('/api/auth/logout', { headers });
+            expect(ended, 'ended guest session').toBe(401);
+        },
+    };
+}
+
+async function prompts(page: Page, errors: string[]) {
+    const note = page.locator('.lk-privacy');
+    const edit = button(page, 'Edit');
+    const confirm = button(page, 'Send anyway');
+    const composer = page.locator('#lk-composer');
+    const send = button(page, 'Send message');
+    // Permit a single matching submission per click. Never override a warning outside the address example.
+    let permit = '';
+    const stats = { requests: 0, replies: 0 };
+    await page.route(url => endpoints.test(url.pathname), async route => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname;
+        const confirmed = req.headers()['x-privacy-confirmed'];
+        const body = req.postDataJSON() ?? {};
+        const draft = body.messages?.at(-1)?.content ?? body.question ?? (body.lyrics || body.prompt);
+        if (req.method() !== 'POST' || permit !== path + ':' + draft + ':' + (confirmed ?? '')) {
+            errors.push('Unexpected submission ' + path);
+            return route.abort();
+        }
+        permit = '';
+        await route.continue();
+    });
+
+    async function submit(mode: string, draft: string, action: Locator) {
+        const path = '/api/' + mode;
+        permit = path + ':' + draft + ':' + (action === confirm ? '1' : '');
+        const sent = Date.now();
+        stats.requests++;
+        try {
+            const [response] = await Promise.all([page.waitForResponse('**' + path), action.click()]);
+            console.log('HTTP', mode, response.status(), Date.now() - sent + 'ms');
+            if (response.status() === 200) stats.replies++;
+            if (response.status() === 422) {
+                await expect(note).toBeVisible();
+                const text = await note.locator('.lk-notice__text').innerText();
+                if (text.includes(unavailable)) console.log('FAIL d3 unavailable', mode, new Date().toISOString());
+            }
+            return response;
+        } finally {
+            permit = '';
+        }
+    }
+
+    async function stopped(box: Locator, draft: string, kind: keyof typeof notes) {
+        await expect(edit).toBeVisible();
+        if (kind === 'address') await expect(confirm).toBeVisible();
+        else await expect(confirm).toHaveCount(0);
+        await expect(box).toHaveValue(draft);
+        await expect(page.locator('.lk-thread .lk-msg--assistant, .lk-thread audio, .lk-thread video, .lk-thread img, .lk-spinner')).toHaveCount(0);
+        await expect(page.locator('.lk-msg--user').filter({ hasText: draft })).toHaveCount(0);
+    }
+
+    return { note, edit, confirm, composer, send, submit, stopped, stats };
+}
 
 async function visibilityProblem(element: Locator) {
     await expect(element).toBeVisible();
@@ -44,17 +133,14 @@ async function visibilityProblem(element: Locator) {
 
 // One guest, one visit. Resize the same drafts so visual checks never send a request twice.
 test('Public AI guest screens and live prompt privacy', async ({ page }, info) => {
+    const library = 'Public AI';
     const start = Date.now();
     const errors: string[] = [];
     const failures: string[] = [];
     let unavailableSeen = false;
-    const note = page.locator('.lk-privacy');
-    const edit = button(page, 'Edit');
-    const confirm = button(page, 'Send anyway');
-    const composer = page.locator('#lk-composer');
-    const send = button(page, 'Send message');
+    const { note, edit, confirm, composer, send, submit, stopped, stats } = await prompts(page, errors);
     const shot = (name: string) => page.screenshot({
-        path: join(process.env.LIVE_SCREENSHOTS || info.outputDir, name + '.png'), animations: 'disabled',
+        path: info.outputPath(name + '.png'), animations: 'disabled',
     });
 
     await page.addInitScript(message => {
@@ -138,45 +224,6 @@ test('Public AI guest screens and live prompt privacy', async ({ page }, info) =
         await page.setViewportSize(wide);
     }
 
-    // Permit a single matching submission per click. Never override a warning outside the address example.
-    let permit = '';
-    const requests: number[] = [];
-    let replies = 0;
-    await page.route(endpoints, async route => {
-        const req = route.request();
-        const path = new URL(req.url()).pathname;
-        const confirmed = req.headers()['x-privacy-confirmed'];
-        const body = req.postDataJSON();
-        const draft = body.messages?.at(-1)?.content ?? body.question ?? (body.lyrics || body.prompt);
-        if (req.method() !== 'POST' || permit !== path + ':' + draft + ':' + (confirmed ?? '')) {
-            errors.push('Unexpected submission ' + path);
-            return route.abort();
-        }
-        permit = '';
-        await route.continue();
-    });
-
-    async function submit(mode: string, draft: string, action: Locator) {
-        if (requests.length >= 19) await delay(Math.max(0, requests.at(-19)! + 61_000 - Date.now()));
-        const path = '/api/' + mode;
-        permit = path + ':' + draft + ':' + (action === confirm ? '1' : '');
-        const sent = Date.now();
-        requests.push(sent);
-        try {
-            const [response] = await Promise.all([page.waitForResponse('**' + path), action.click()]);
-            console.log('HTTP', mode, response.status(), Date.now() - sent + 'ms');
-            if (response.status() === 200) replies++;
-            if (response.status() === 422) {
-                await expect(note).toBeVisible();
-                const text = await note.locator('.lk-notice__text').innerText();
-                if (text.includes(unavailable)) console.log('FAIL d3 unavailable', mode, new Date().toISOString());
-            }
-            return response;
-        } finally {
-            permit = '';
-        }
-    }
-
     async function flagged(mode: string, box: Locator, submitButton: Locator, draft = number, kind: keyof typeof notes = 'number') {
         const label = kind + '-' + (draft === number && mode === 'music' && box !== composer ? 'lyrics' : mode);
         for (let attempt = 1; attempt <= 2; attempt++) {
@@ -190,12 +237,7 @@ test('Public AI guest screens and live prompt privacy', async ({ page }, info) =
                 const actual = await note.locator('.lk-notice__text').innerText();
                 different = actual !== notes[kind];
                 expect(actual).toBe(notes[kind]);
-                await expect(edit).toBeVisible();
-                if (kind === 'address') await expect(confirm).toBeVisible();
-                else await expect(confirm).toHaveCount(0);
-                await expect(box).toHaveValue(draft);
-                await expect(page.locator('.lk-thread .lk-msg--assistant, .lk-thread audio, .lk-thread video, .lk-thread img, .lk-spinner')).toHaveCount(0);
-                await expect(page.locator('.lk-msg--user').filter({ hasText: draft })).toHaveCount(0);
+                await stopped(box, draft, kind);
                 await views(label, note, box, submitButton, true);
                 if (kind !== 'address') {
                     await edit.click();
@@ -233,16 +275,10 @@ test('Public AI guest screens and live prompt privacy', async ({ page }, info) =
         }
     }
 
-    // Bootstrap through the shared cookie jar. The code never enters the page, screenshot or failure message.
-    const path = '/l/' + libraryNameToUrlSlug(library);
-    const gate = await page.request.get(path, { params: { access }, maxRedirects: 0 }).catch(() => null);
-    expect(gate?.status(), 'kiosk access').toBe(307);
-    await visit(page, path, 'Sign in');
-    const [login] = await Promise.all([page.waitForResponse('**/api/auth/guest'), button(page, 'Continue as guest').click()]);
-    const { user, token } = await login.json();
+    const guest = await signIn(page, library);
+    if (!guest) throw new Error(library + ' at capacity');
     try {
-        expect(user).toMatchObject({ role: 'GUEST', library, username: guestUsernameForLibrary(library) });
-        await expect(page.locator('h1')).toHaveText(home);
+        await guest.verify();
         console.log('PASS Public AI guest', Date.now() - start + 'ms');
         await views('home', page.getByRole('heading', { name: home }));
         await check('open-resources', async () => {
@@ -274,39 +310,76 @@ test('Public AI guest screens and live prompt privacy', async ({ page }, info) =
                 })) continue;
                 await views('guide', page.getByRole('heading', { name: 'Learning guide' }), question, ask);
                 if (safe) await flagged('guide', question, ask);
-            } else if (safe && replies === 0) {
+            } else if (safe && stats.replies === 0) {
                 await flagged(mode, composer, action);
-                if (mode === 'music' && replies === 0) {
+                if (mode === 'music' && stats.replies === 0) {
                     await composer.fill('Gentle piano melody');
                     await button(page, 'Add your own words').click();
                     await flagged(mode, page.getByLabel('Your words (optional)'), action);
                 }
             }
         }
-        expect(replies, 'no generation during number checks').toBe(0);
+        expect(stats.replies, 'no generation during number checks').toBe(0);
         await visit(page, '/chat', chat);
         await flagged('chat', composer, send, password, 'password');
-        expect(replies).toBe(0);
+        expect(stats.replies).toBe(0);
         if (await flagged('chat', composer, send, address, 'address')) await reply('confirmed', address, confirm);
-        if (replies < 2) await reply('ordinary', ordinary, send);
-        expect(replies).toBe(2);
+        if (stats.replies < 2) await reply('ordinary', ordinary, send);
+        expect(stats.replies).toBe(2);
     } finally {
-        const headers = { Authorization: 'Bearer ' + token };
         await check('sign-out', async () => {
-            await page.setViewportSize(wide);
-            if (!await button(page, 'End session').isVisible()) await visit(page, '/dashboard', home);
-            const [logout] = await Promise.all([page.waitForResponse('**/api/auth/logout'), button(page, 'End session').click()]);
-            expect(logout.status()).toBe(200);
-            await expect(page).toHaveURL('/');
-            await expect(page.locator('h1')).toHaveText('Sign in');
-            expect(await page.evaluate(() => [...Object.keys(sessionStorage), ...Object.keys(localStorage).filter(k => k !== 'theme')])).toEqual([]);
+            await guest.signOut();
             await shot('sign-out');
         });
-        const ended = (await page.request.get('/api/auth/me', { headers })).status();
-        if (ended !== 401) await page.request.post('/api/auth/logout', { headers });
-        expect(ended, 'ended guest session').toBe(401);
+        await guest.verifyEnded();
         console.log(unavailableSeen ? 'FAIL' : 'PASS', 'd3 availability', Date.now() - start + 'ms');
-        console.log('TOTAL', Date.now() - start + 'ms', requests.length, 'submissions', replies, 'accepted');
+        console.log('TOTAL', Date.now() - start + 'ms', stats.requests, 'submissions', stats.replies, 'accepted');
     }
     expect([...failures, ...errors]).toEqual([]);
+});
+
+// LIVE_PARTNERS accepts one or two exact names separated by a semicolon for a repeat visit.
+test('Partner libraries stop a full number in Chat', async ({ page }) => {
+    const named = process.env.LIVE_PARTNERS?.split(';').map(name => name.trim());
+    if (named && (named.length > 2 || new Set(named).size !== named.length || named.some(name => !partners.includes(name)))) {
+        throw new Error('LIVE_PARTNERS must name one or two different partner libraries');
+    }
+    const pool = partners.filter(name => !named?.includes(name));
+    function pick() {
+        if (!pool.length) throw new Error('No partner libraries left with a free guest seat');
+        return pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    }
+    const selected = named ?? [pick(), pick()];
+    console.log('Partner libraries:', selected.join(' / '));
+    const errors: string[] = [];
+    const { composer, send, submit, note, stopped } = await prompts(page, errors);
+    for (const library of selected) {
+        const start = Date.now();
+        const guest = await signIn(page, library);
+        if (!guest) {
+            console.log('No free guest seat at', library);
+            selected.push(pick());
+            console.log('Replacement:', selected.at(-1));
+            continue;
+        }
+        try {
+            await test.step(library, async () => {
+                await guest.verify();
+                await visit(page, '/chat', chat);
+                await button(page, 'Skip tour').click();
+                await composer.fill(number);
+                expect((await submit('chat', number, send)).status(), library).toBe(422);
+                expect(await note.locator('.lk-notice__text').innerText(), library).toBe(notes.number);
+                await stopped(composer, number, 'number');
+            }, { timeout: 30_000 });
+        } finally {
+            await guest.signOut().catch(async error => {
+                await guest.verifyEnded();
+                throw error;
+            });
+            console.log('Signed out', library, Date.now() - start + 'ms');
+        }
+        expect(errors, library).toEqual([]);
+        console.log('PASS', library, 'number warning, Edit only');
+    }
 });
