@@ -4,6 +4,13 @@ import { access, button, login, register, test, unlock, visit } from './fixtures
 import { formattedReply, guest, listen, print } from './replies';
 
 test('gate rejects missing, wrong, forged and tampered credentials', async ({ page, context, baseURL, expected }) => {
+    const health = await context.request.get('/api/health', { maxRedirects: 0 });
+    expect(health.status()).toBe(200);
+    expect(health.headers()['cache-control']).toBe('no-store');
+    expect(await health.json()).toEqual({
+        ok: true, checks: { db: 'ok', nanogpt: 'ok', storage: 'disabled' },
+    });
+
     for (const path of ['/', '/?access=wrong', '/chat']) {
         if (path === '/chat') await context.addCookies([{ url: baseURL!, name: 'kiosk_access', value: 'true' }]);
         const refusal = '403 ' + path.split('?')[0];
