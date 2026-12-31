@@ -21,7 +21,8 @@
     "probe:nanogpt": "npx tsx scripts/nanogpt-probe.ts",
     "verify:credits": "node --require ./scripts/_preload.cjs --import tsx scripts/verify-credit-holds.ts",
     "verify:cron-sweep": "node --require ./scripts/_preload.cjs --import tsx scripts/verify-sweep-cron.ts",
-    "test:e2e": "bash e2e/run.sh"
+    "test:e2e": "bash e2e/run.sh",
+    "test:live": "playwright test --config playwright.live.config.ts"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
