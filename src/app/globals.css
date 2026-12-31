@@ -435,7 +435,10 @@ textarea.lk-field__control { min-height: 120px; resize: vertical; }
   font: 400 20px/30px var(--font-sans); color: var(--ink);
 }
 .lk-composer__input::placeholder { color: var(--ink-subtle); }
-.lk-composer__hint { padding-left: var(--space-5); font: 400 15px/22px var(--font-sans); color: var(--ink-subtle); }
+.lk-composer__hint {
+  display: flex; flex-wrap: wrap; column-gap: var(--space-3);
+  padding-left: var(--space-5); font: 400 15px/22px var(--font-sans); color: var(--ink-subtle);
+}
 
 /* ---------- App additions (not in the bundle) ---------- */
 
@@ -559,7 +562,7 @@ a.lk-btn--danger { color: var(--danger); }
 .lk-empty { margin: auto 0; padding: var(--space-7) 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .lk-empty p { color: var(--ink-muted); }
 .lk-dock { padding: 0 var(--space-6) var(--space-4); }
-.lk-dock__inner { max-width: var(--content-max); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); }
+.lk-dock__inner { flex: none; width: 100%; max-width: var(--content-max); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .lk-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Code output pane, beside the thread on wide screens */
@@ -591,6 +594,7 @@ a.lk-btn--danger { color: var(--danger); }
   .lk-tool__drawer-head { display: flex; align-items: center; justify-content: space-between; padding-left: var(--space-4); margin-bottom: var(--space-2); }
   .lk-scrim { display: block; position: fixed; inset: 0; z-index: 55; background: var(--overlay); }
   .lk-thread { padding: var(--space-5) var(--space-4) var(--space-4); }
+  .lk-empty { padding-block: var(--space-2); }
   .lk-dock { padding: 0 var(--space-4) var(--space-4); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -715,7 +719,8 @@ a.lk-btn--danger { color: var(--danger); }
 
 /* Review fixes: the dock scrolls when it is taller than the space (200% zoom),
    links and the logo are 48px targets, and the patron's line breaks show. */
-.lk-dock { flex: none; max-height: 60%; overflow-y: auto; padding-top: var(--space-2); }
+/* Anchor the single inner column at the bottom so tall song options scroll above the composer. */
+.lk-dock { display: flex; flex-direction: column-reverse; flex: none; max-height: 70%; overflow-y: auto; padding-top: var(--space-2); }
 .lk-dock:has(.lk-privacy) { flex-shrink: 1; max-height: 85%; }
 .lk-link { display: inline-flex; align-items: center; min-height: var(--target-min); }
 .lk-header__logo { min-height: var(--target-min); }
@@ -723,6 +728,7 @@ a.lk-btn--danger { color: var(--danger); }
 /* Narrow screens: the Notice action moves below the text instead of squeezing it. */
 .lk-notice { flex-wrap: wrap; }
 .lk-notice__body { flex: 1 1 160px; }
+.lk-privacy .lk-notice__body { flex-basis: 200px; }
 .lk-notice > .lk-btn { margin-left: auto; }
 
 /* ---------- Admin: stats, hairline rows, status, dialog, charts ---------- */

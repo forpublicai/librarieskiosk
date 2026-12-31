@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type MouseEventHandler, type ReactNode } f
 import IconButton from './IconButton';
 import { cx } from './cx';
 
+export const AI_MISTAKES_NOTE = 'AI can make mistakes. Check important facts.';
+
 const LINE_HEIGHT = 30;
 const MAX_LINES = 6;
 const VERTICAL_PADDING = 24;
@@ -24,7 +26,7 @@ interface ComposerProps {
     sendLabel?: string;
     /** Empty the box after sending. Default true. Media tools keep the prompt for the next try. */
     clearOnSend?: boolean;
-    /** Line under the box. false hides it. */
+    /** Instructions under the box. false hides them but keeps the AI note. */
     hint?: ReactNode | false;
     /** Screen-reader label. Default "Message". */
     label?: string;
@@ -103,9 +105,10 @@ export default function Composer({
                     <IconButton icon="send" label={sendLabel} variant="primary" size="lg" type="submit" disabled={disabled || !value.trim()} />
                 )}
             </form>
-            {hint !== false && (
-                <p className="lk-composer__hint">{hint ?? 'Press Enter to send. Shift + Enter for a new line.'}</p>
-            )}
+            <p className="lk-composer__hint">
+                {hint ?? 'Press Enter to send. Shift + Enter for a new line.'}
+                <span className="lk-field__hint">{AI_MISTAKES_NOTE}</span>
+            </p>
         </div>
     );
 }
