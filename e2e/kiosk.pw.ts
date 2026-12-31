@@ -340,12 +340,18 @@ for (const [mode, title, prompt, placeholder, tag] of [
         await expect(page.locator('.lk-msg--user')).toHaveText(prompt);
 
         if (mode === 'music') {
+            await page.setViewportSize({ width: 1280, height: 720 });
             await page.getByPlaceholder(placeholder).fill(prompt);
             await button(page, 'Add your own words').click();
             const words = page.getByLabel('Your words (optional)');
             await words.fill('Edit my resume in rhyme');
             expected.add('422 /api/music');
             await button(page, 'Make music').click();
+            await expect(page.locator('.lk-privacy')).toBeInViewport({ ratio: 1 });
+            await expect(button(page, 'Edit')).toBeInViewport({ ratio: 1 });
+            await expect(button(page, 'Send anyway')).toBeInViewport({ ratio: 1 });
+            await expect(page.getByPlaceholder(placeholder)).toBeInViewport({ ratio: 1 });
+            await expect(button(page, 'Make music')).toBeInViewport({ ratio: 1 });
             await button(page, 'Edit').click();
             await expect(words).toBeFocused();
             expected.add('422 /api/music');
