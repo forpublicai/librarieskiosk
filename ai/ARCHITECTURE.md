@@ -231,6 +231,16 @@ Notable fields and invariants:
 - `POST /api/survey` takes no session token, because the exit survey is sent after logout. The kiosk access gate still covers it.
 - `libraryName` is taken from the session before logout wipes it. When nobody was signed in, or the name is not in the `Library` table (the legacy `Guest`), the route uses the `kiosk_library` cookie, else null. Free text from a client is never stored as a library.
 
+### 7.2 Voice input
+
+- `NEXT_PUBLIC_VOICE_INPUT_LIBRARIES` lists the libraries that get a **Speak** button in `Composer`, so every tool has it. Empty means off. Rules live in `lib/voiceInput.ts`, the microphone in `hooks/useVoiceInput.ts`, the button and the notice in `components/VoiceInput.tsx`.
+- **The sound never leaves the kiosk.** It uses the Web Speech API with `processLocally = true`, which makes Chrome recognize speech on the device or fail. Browsers without that property would send the sound to a server, so `localRecognizer()` refuses them and the button stays hidden. It also refuses every browser but Google Chrome, because in other Chromium builds (Electron, headless) the API can be present with nothing behind it, and calling it crashes the page. Do not add a server fallback without changing the notice patrons agree to.
+- **Nothing is stored.** The app never touches the audio. The words are only text in the box until the patron sends them, and are then treated like typed text.
+- **Patrons agree first.** The first press in each visit opens a notice before the microphone goes on. The answer is kept with the guest state, so sign-out clears it.
+- **The microphone does not stay on.** It goes off on Stop listening, after 10 quiet seconds, after 2 minutes, when the page is hidden or left, and when the text changes in any other way (typing, sending, picking an example). A kiosk in full-screen mode hides Chrome's own microphone icon, so the line in the box is the only sign that it is on.
+- **Kiosk setup.** The first use on a computer downloads Chrome's speech model, so do that once before opening it to patrons. If the kiosk wipes its Chrome profile between visits, the download may repeat. Chrome also asks for microphone permission; the `AudioCaptureAllowedUrls` policy can grant it for the kiosk's address only.
+- English (`en-US`) only for now.
+
 ## 8. Configuration
 
 - **`config/models.json`**: model IDs and labels per mode. **Always** read from this — no model IDs in route handlers.

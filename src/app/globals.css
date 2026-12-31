@@ -438,6 +438,15 @@ textarea.lk-field__control { min-height: 120px; resize: vertical; }
 
 /* ---------- App additions (not in the bundle) ---------- */
 
+/* Voice input: the Speak button sits beside Send; its state shows on a line of its own inside the box. */
+.lk-composer { flex-wrap: wrap; }
+.lk-composer .lk-voice { min-height: var(--target-lg); border-radius: var(--radius-full); }
+.lk-voice__status { display: flex; align-items: center; gap: var(--space-2); flex-basis: 100%; order: 1; padding: var(--space-1) 0 var(--space-2); font: 400 18px/28px var(--font-sans); color: var(--ink); }
+/* Out of the layout while empty, but still there for screen readers to announce from. */
+.lk-voice__status:empty { position: absolute; padding: 0; }
+.lk-voice__status--on .lk-icon { flex: none; color: var(--red-strong); }
+.lk-voice__points { display: flex; flex-direction: column; gap: var(--space-3); }
+
 /* Link styled as a button */
 a.lk-btn { color: inherit; }
 a.lk-btn--primary { color: var(--on-red); }
