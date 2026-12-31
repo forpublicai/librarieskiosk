@@ -99,7 +99,7 @@ test('a patron agrees once per visit, talks, and sees the words appear', async (
     await expect(box(page)).toHaveValue('');
 
     // The next patron is asked again.
-    await button(page, 'Sign out').click();
+    await button(page, 'End session').click();
     await expect(page.locator('h1')).toHaveText('Sign in');
     await button(page, 'Continue as guest').click();
     await expect(page.locator('h1')).toHaveText('What would you like to do today?');
