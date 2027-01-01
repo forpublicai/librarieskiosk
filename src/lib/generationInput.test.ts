@@ -40,18 +40,20 @@ describe.each([
     ['chat', chat, 16_000, 128_000, 16_384],
     ['code', code, 32_000, 192_000, 24_576],
 ] as const)('%s', (mode, post, perMessage, total, maxTokens) => {
-    it('sends only text and approved roles with a server-controlled output cap', async () => {
-        const messages = [{ role: 'system', content: 'discard' }, { ...prompt, extra: true }, reply, prompt];
+    it('sends the server instruction once before the unchanged turns with a server-controlled output cap', async () => {
+        const followUp = { role: 'user', content: 'What should I read next?' };
+        const messages = [{ role: 'system', content: 'discard' }, { ...prompt, extra: true }, reply, followUp];
         expect((await post(request({ messages, max_tokens: 99 }))).status).toBe(200);
+        expect(fetch).toHaveBeenCalledOnce();
         const [url, init] = vi.mocked(fetch).mock.calls[0];
         expect(url).toBe('https://nano-gpt.com/api/v1/chat/completions');
         expect(init).toMatchObject({ method: 'POST', headers: {
             Authorization: 'Bearer test-key', 'Content-Type': 'application/json', Accept: 'text/event-stream',
         } });
-        const system = mode === 'code' ? [{ role: 'system', content: modelConfig.coding.systemPrompt }] : [];
-        expect(JSON.parse(String(init?.body))).toMatchObject({
-            messages: [...system, prompt, reply, prompt], stream: true, max_tokens: maxTokens,
-        });
+        const config = mode === 'code' ? modelConfig.coding : modelConfig.chat;
+        const body = JSON.parse(String(init?.body));
+        expect(body.messages).toEqual([{ role: 'system', content: config.systemPrompt }, prompt, reply, followUp]);
+        expect(body).toMatchObject({ stream: true, max_tokens: maxTokens });
     });
 
     it('accepts the exact text budget and rejects excessive or malformed messages before billing', async () => {

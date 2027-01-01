@@ -29,10 +29,14 @@ export async function POST(request: NextRequest) {
         const stop = await privacyResponse(request, [lastMessage], key);
         if (stop) return stop;
 
-        const model = modelConfig.chat.model;
+        const { model, systemPrompt } = modelConfig.chat;
         await logUsage(authResult.user, 'chat', model, lastMessage, 0);
 
-        const stream = await chatStream(messages, model, key, messageLimits.chat.maxTokens);
+        const fullMessages = [
+            { role: 'system', content: systemPrompt },
+            ...messages,
+        ];
+        const stream = await chatStream(fullMessages, model, key, messageLimits.chat.maxTokens);
 
         return new Response(stream, {
             headers: {
