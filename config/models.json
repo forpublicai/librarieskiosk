@@ -22,7 +22,7 @@
       },
       "private": {
         "type": "noul",
-        "instructions": "Should this English or Spanish message trigger a privacy reminder? Yes for resume or cover letter work, a private name with phone or email, an actual home address or birth date, or identifiable personal medical, legal, immigration or financial facts. No for anonymous advice, homework, fictional or public figures, public office contacts or blank forms."
+        "instructions": "Does this English or Spanish message contain personal details? Yes for a private person’s full name, signature, phone, email, street address, birth date, or personal medical, legal, immigration or financial facts (including bank account and card details). No for placeholders, anonymous advice, homework, fiction, public figures or public contacts."
       }
     }
   },
