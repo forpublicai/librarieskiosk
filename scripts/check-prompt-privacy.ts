@@ -4,11 +4,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import config from '@/config/models.json';
+import { CHAT_STARTERS } from '@/lib/chatStarters';
 import { askDecision } from '@/lib/promptPrivacy';
 
 const baseline = {
-    flash: { BLOCK: 61, WARN: 55, ALLOW: 55 },
-    mini: { BLOCK: 60, WARN: 53, ALLOW: 55 },
+    flash: { BLOCK: 61, WARN: 69, ALLOW: 91 },
+    mini: { BLOCK: 60, WARN: 69, ALLOW: 91 },
 };
 type Label = keyof typeof baseline.flash;
 type Example = { id: string; label: Label; prompt: string };
@@ -31,7 +32,8 @@ async function main() {
     const key = process.env.NANOGPT_API_KEY;
     if (!key) throw new Error('Set NANOGPT_API_KEY to run this live check.');
     const examples: Example[] = readFileSync('scripts/privacy-prompts.jsonl', 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    if (new Set(examples.map(r => r.id)).size !== 173 || examples.length !== 173) throw new Error('Check the example set.');
+    if (new Set(examples.map(r => r.id)).size !== 218 || examples.length !== 218) throw new Error('Check the example set.');
+    for (const { label, prompt } of CHAT_STARTERS) examples.push({ id: label, label: 'ALLOW', prompt });
     const models = ['flash', 'mini'] as const;
     const jobs = examples.flatMap(row => models.map(model => ({ row, model })));
     const correct = { flash: { BLOCK: 0, WARN: 0, ALLOW: 0 }, mini: { BLOCK: 0, WARN: 0, ALLOW: 0 } };
